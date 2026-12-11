@@ -148,6 +148,7 @@ def load_original_pellav2_checkpoint(
 
     logger.info(f"Loading Wav2Vec2BertConfig from {config_path}...")
     config = Wav2Vec2BertConfig.from_json_file(config_path)
+    config.num_hidden_layers = 12
 
     logger.info(f"Instantiating PellaV2OriginalDetector on {device}...")
     model = PellaV2OriginalDetector(config).to(device)
@@ -160,4 +161,77 @@ def load_original_pellav2_checkpoint(
 
     model.eval()
     logger.info("Original PellaV2 detector successfully loaded in evaluation mode.")
+    return model
+
+
+class PointwiseConv1dAsLinear(nn.Module):
+    """Wraps a 1x1 Conv1d as a quantized dynamic Linear over (B, T, C)."""
+
+    def __init__(self, in_channels: int, out_channels: int, bias: bool = False):
+        super().__init__()
+        self.lin = torch.ao.nn.quantized.dynamic.Linear(
+            in_channels,
+            out_channels,
+            bias_=bias,
+            dtype=torch.qint8,
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.lin(x.transpose(1, 2)).transpose(1, 2)
+
+
+def _replace_linear_with_dynamic_int8(module: nn.Module, state_keys: set[str], prefix: str = "") -> None:
+    """Recursively replace quantized Linear and 1x1 Conv1d modules matching state_dict keys."""
+    for name, child in list(module.named_children()):
+        full_name = f"{prefix}.{name}" if prefix else name
+        if isinstance(child, nn.Linear) and f"{full_name}.scale" in state_keys:
+            qlinear = torch.ao.nn.quantized.dynamic.Linear(
+                child.in_features,
+                child.out_features,
+                bias_=(child.bias is not None),
+                dtype=torch.qint8,
+            )
+            setattr(module, name, qlinear)
+        elif isinstance(child, nn.Conv1d) and f"{full_name}.lin.scale" in state_keys:
+            qconv = PointwiseConv1dAsLinear(
+                child.in_channels,
+                child.out_channels,
+                bias=(child.bias is not None),
+            )
+            setattr(module, name, qconv)
+        else:
+            _replace_linear_with_dynamic_int8(child, state_keys, full_name)
+
+
+def load_int8_pellav2_checkpoint(
+    weights_path: str,
+    config_path: str,
+    device: str = "cpu",
+) -> PellaV2OriginalDetector:
+    """Load the K12 dynamic-INT8 quantized PellaV2 detector without allocating FP32 weights."""
+    if not os.path.exists(weights_path):
+        raise FileNotFoundError(f"INT8 PellaV2 checkpoint not found at: {weights_path}")
+    if not os.path.exists(config_path):
+        raise FileNotFoundError(f"Wav2Vec2Bert configuration not found at: {config_path}")
+
+    logger.info(f"Loading Wav2Vec2BertConfig from {config_path}...")
+    config = Wav2Vec2BertConfig.from_json_file(config_path)
+    config.num_hidden_layers = 12
+
+    logger.info(f"Loading INT8 state dict from {weights_path}...")
+    state = torch.load(weights_path, map_location=device, weights_only=False)
+    state_keys = set(state.keys())
+
+    logger.info("Instantiating PellaV2OriginalDetector on meta device and replacing quantized Linear layers...")
+    with torch.device("meta"):
+        model = PellaV2OriginalDetector(config)
+    _replace_linear_with_dynamic_int8(model, state_keys)
+    model = model.to_empty(device=device)
+
+    model.load_state_dict(state, strict=True)
+    del state, state_keys
+    gc.collect()
+
+    model.eval()
+    logger.info("K12 INT8 PellaV2 detector successfully loaded in evaluation mode.")
     return model

@@ -17,19 +17,35 @@ from app.core.errors import (
 ALLOWED_MIME_TYPES = {
     "audio/wav",
     "audio/x-wav",
+    "audio/wave",
     "audio/mpeg",
     "audio/mp3",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/aac",
     "audio/ogg",
+    "audio/opus",
     "audio/flac",
     "audio/x-flac",
+    "audio/webm",
+    "audio/x-matroska",
+    "audio/aiff",
+    "audio/x-aiff",
+    "audio/x-ms-wma",
+    "audio/amr",
+    "audio/3gpp",
+    "audio/x-caf",
+    "audio/basic",
+    "audio/ac3",
+    "audio/eac3",
     "application/octet-stream",
 }
 
 ALLOWED_EXTENSIONS = {
-    ".wav",
-    ".mp3",
-    ".ogg",
-    ".flac",
+    ".wav", ".wave", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".oga",
+    ".aiff", ".aif", ".aifc", ".wma", ".amr", ".3gp", ".caf", ".au", ".ac3",
+    ".eac3", ".dts", ".mp2", ".webm", ".mka",
 }
 
 
@@ -145,7 +161,14 @@ class AudioService:
                         duration = float(frames / sr) if sr > 0 else 0.0
                         sample_rate = sr
             except Exception:
-                duration = None
+                try:
+                    from app.services.audio_decoder import audio_decoder
+                    decoded = audio_decoder.decode_to_canonical(content)
+                    duration = decoded.original_duration_seconds
+                    sample_rate = decoded.original_sample_rate
+                    channels = decoded.original_channels
+                except Exception:
+                    duration = None
 
         if duration is None:
             raise CorruptedAudioPayloadException(

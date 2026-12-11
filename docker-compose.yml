@@ -17,6 +17,9 @@ services:
       - CFIC_REQUEST_TIMEOUT_SECONDS=60.0
       - CFIC_USE_CLOUD_INFERENCE=true
       - CFIC_ALLOW_LEGACY_FALLBACK=false
+      - CFIC_PELLA_BASE_URL=http://model-pellav2:8321
+      - CFIC_RIAS_SERVICE_URL=http://model-rias-gemma:8331
+      - CFIC_RIAS_TIMEOUT_SECONDS=30.0
     depends_on:
       - cloud-inference-orchestrator
     networks:
@@ -119,8 +122,10 @@ services:
     container_name: cfic-model-pellav2
     environment:
       - PELLAV2_USE_MOCK=${PELLAV2_USE_MOCK:-false}
-      - PELLAV2_MODEL_PATH=/app/weights/pellav2_detector.pt
+      - PELLAV2_CHECKPOINT_FORMAT=${PELLAV2_CHECKPOINT_FORMAT:-int8}
+      - PELLAV2_MODEL_PATH=${PELLAV2_MODEL_PATH:-/app/weights/pellav2_k12_int8_final.pt}
       - PELLAV2_CONFIG_PATH=/app/config/w2v_bert_config.json
+      - PELLAV2_CALIBRATION_PATH=${PELLAV2_CALIBRATION_PATH:-/app/config/k12_calibration.json}
       - PELLAV2_THRESHOLD=0.50
     volumes:
       - ./cloud-inference/models/pellav2/weights:/app/weights:ro
@@ -184,6 +189,21 @@ services:
           memory: 6G
     networks:
       - cfic-internal-network
+
+  # ============================================================================
+  # 4. Cloudflare Tunnel (Public HTTPS Ingress to API Gateway Only)
+  # ============================================================================
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cfic-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    environment:
+      - CLOUDFLARE_TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - api-gateway
+    networks:
+      - cfic-public-network
 
 volumes:
   huggingface-cache:

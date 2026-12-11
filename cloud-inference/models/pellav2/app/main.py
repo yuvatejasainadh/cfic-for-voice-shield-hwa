@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import logging
 import os
 import time
@@ -18,6 +19,7 @@ try:
     from app.model import (
         PellaV2OriginalDetector,
         preprocess_audio,
+        load_int8_pellav2_checkpoint,
         load_original_pellav2_checkpoint,
     )
     from app.schemas import (
@@ -31,6 +33,7 @@ except ImportError:
     from model import (
         PellaV2OriginalDetector,
         preprocess_audio,
+        load_int8_pellav2_checkpoint,
         load_original_pellav2_checkpoint,
     )
     from schemas import (
@@ -98,18 +101,30 @@ def _load_runtime_model():
         logger.warning("Checksum verification failed or checksum metadata unverified. Loading safely with inspection.")
 
     try:
-        logger.info(f"Loading original PellaV2 weights from {settings.model_path}...")
+        logger.info(f"Loading PellaV2 ({settings.checkpoint_format}) weights from {settings.model_path}...")
         t0 = time.perf_counter()
-        model = load_original_pellav2_checkpoint(
-            weights_path=settings.model_path,
-            config_path=settings.config_path,
-            device=settings.device,
-        )
+        if settings.checkpoint_format == "int8":
+            model = load_int8_pellav2_checkpoint(
+                weights_path=settings.model_path,
+                config_path=settings.config_path,
+                device=settings.device,
+            )
+            if os.path.exists(settings.calibration_path):
+                with open(settings.calibration_path, "r", encoding="utf-8") as cf:
+                    cal = json.load(cf)
+                _runtime["calibration_a"] = float(cal.get("a", 1.0))
+                _runtime["calibration_b"] = float(cal.get("b", 0.0))
+        else:
+            model = load_original_pellav2_checkpoint(
+                weights_path=settings.model_path,
+                config_path=settings.config_path,
+                device=settings.device,
+            )
         load_time_ms = round((time.perf_counter() - t0) * 1000, 2)
         _runtime["model"] = model
         _runtime["loaded"] = True
         _runtime["error"] = None
-        logger.info(f"PellaV2 original model ready for inference (cold load: {load_time_ms} ms).")
+        logger.info(f"PellaV2 ({settings.checkpoint_format}) model ready for inference (cold load: {load_time_ms} ms).")
     except Exception as exc:
         _runtime["loaded"] = False
         _runtime["error"] = str(exc)

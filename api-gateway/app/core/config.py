@@ -24,13 +24,19 @@ class Settings(BaseSettings):
     use_cloud_inference: bool = True
     allow_legacy_fallback: bool = False
 
-    # Downstream legacy / fallback service URLs
+    # Downstream service URLs
     pella_base_url: str = "http://localhost:8101"
     transcription_base_url: str = "http://localhost:8102"
-    askdrip_llm_base_url: str = ""
-    askdrip_llm_api_key: str = ""
-    askdrip_llm_model: str = "askdrip-risk-v1"
+    rias_service_url: str = "http://model-rias-gemma:8331"
+    rias_timeout_seconds: float = 30.0
     request_timeout_seconds: float = 60.0
+
+    # WebSocket Streaming Settings
+    ws_max_audio_duration_seconds: float = 300.0
+    ws_max_buffer_bytes: int = 10 * 1024 * 1024  # 10 MiB per session buffer
+    ws_queue_maxsize: int = 16
+    ws_idle_timeout_seconds: float = 60.0
+    ws_default_window_duration_seconds: float = 5.0
 
     model_config = SettingsConfigDict(
         env_prefix="CFIC_",
