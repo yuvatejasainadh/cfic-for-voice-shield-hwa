@@ -1,277 +1,720 @@
-
 # CloudForge Intelligence Core (CFIC) × VoiceShield
 
 <p align="center">
-  <strong>Team Prompt Pirates</strong><br>
+  <strong>Team Prompt Pirates</strong><br/>
   SAI Labs · HackWithAditya 2026
 </p>
 
 > **Building Intelligence. Securing Voices.**
 
-CloudForge Intelligence Core (CFIC) is the backend intelligence infrastructure powering **VoiceShield**, a voice-security platform designed to identify synthetic or manipulated speech and detect conversational fraud, impersonation, and social-engineering attacks.
+CFIC (CloudForge Intelligence Core) is a distributed AI inference and orchestration platform powering **VoiceShield**, a voice-security system designed to detect AI-generated speech, manipulated audio, voice impersonation, and conversational fraud.
 
-CFIC uses a decoupled hybrid microservices architecture to coordinate audio intelligence, language identification, automatic speech recognition, and transcript-based risk assessment.
+CFIC combines acoustic deepfake detection, language identification, automatic speech recognition, and conversational risk assessment through independently deployable microservices.
+
+The platform supports both traditional REST-based audio analysis and real-time WebSocket audio streaming, with public API access secured through Cloudflare Tunnel.
 
 ---
 
 ## 1. Project Overview
 
-VoiceShield analyzes submitted audio through two complementary intelligence paths:
+VoiceShield addresses two complementary dimensions of voice security.
 
-**Acoustic intelligence**
-- Evaluates audio for synthetic or manipulated speech.
-- Uses PellaV2 as the selected target acoustic detection model.
-- Produces acoustic evidence independently of transcript-based analysis.
+### Acoustic intelligence
 
-**Conversational intelligence**
-- Identifies the spoken language.
-- Routes audio to the appropriate ASR service.
-- Produces a transcript.
-- Evaluates conversational content for fraud, impersonation, urgency, intimidation, and social engineering through the RIAS assessment layer.
+Determines whether audio contains genuine human speech or potentially synthetic/manipulated speech.
 
-The API Gateway exposes the client-facing API, while the Cloud Inference Orchestrator coordinates independent model-serving services over private Docker networking.
+- PellaV2 K12 INT8 acoustic detection.
+- Five-second inference windows.
+- Segment-level predictions.
+- Confidence-based classification.
+- Global prediction aggregation.
+- Partial audio-window processing.
 
-### Project objectives
+### Conversational intelligence
+
+Evaluates the spoken content to identify suspicious or potentially fraudulent interactions.
+
+- Automatic language identification.
+- Language-specific speech recognition.
+- English, Telugu, and Hindi ASR services.
+- Gemma-powered RIAS conversational assessment.
+- Fraud, impersonation, threats, urgency, and social-engineering analysis.
+
+### Core objectives
 
 - Detect AI-generated and manipulated speech.
 - Identify supported spoken languages.
-- Transcribe English, Telugu, and Hindi audio.
-- Identify conversational fraud and social-engineering indicators.
-- Combine independent evidence streams into explainable risk outcomes.
-- Preserve safe behavior when model services fail or return insufficient evidence.
-- Support modular model deployment and independent service maintenance.
+- Transcribe multilingual audio.
+- Detect suspicious conversational intent.
+- Combine independent acoustic and conversational evidence.
+- Return structured, explainable inference results.
+- Support real-time streaming and conventional audio uploads.
+- Maintain independent model deployment and service scaling.
 
 ---
 
 ## 2. System Architecture
 
+CFIC uses a decoupled microservices architecture deployed through Docker Compose.
+
 ### High-level architecture
 
 ```mermaid
 flowchart TD
-    A[VoiceShield Client] --> B[API Gateway :8000]
-    B --> C[Cloud Inference Orchestrator :8200]
+    A["VoiceShield Client"] --> B["Cloudflare Edge"]
+    B --> C["Cloudflare Tunnel"]
+    C --> D["API Gateway :8000"]
 
-    C --> D[Language Identification :8301]
-    D --> E{Language Routing}
+    D --> E["REST API"]
+    D --> F["WebSocket Streaming"]
 
-    E -->|English| F[Whisper Base EN :8311]
-    E -->|Telugu| G[IndicConformer Telugu :8312]
-    E -->|Hindi| H[IndicConformer Hindi :8313]
+    E --> G["Audio Decoder"]
+    F --> H["PCM Audio Buffer"]
 
-    F --> I[Transcript]
-    G --> I
+    G --> I["Cloud Inference Orchestrator"]
     H --> I
 
-    I --> J[Gemma RIAS :8331]
+    I --> J["PellaV2 K12 INT8"]
+    I --> K["Language Identification"]
 
-    C --> K[Acoustic Detection]
-    K --> L[PellaV2 - Target Integration]
+    K --> L{"Language Router"}
 
-    J --> M[Gateway Decision Engine]
-    L --> M
+    L -->|English| M["Whisper Base EN"]
+    L -->|Telugu| N["IndicConformer Telugu"]
+    L -->|Hindi| O["IndicConformer Hindi"]
 
-    M --> N[Normalized Risk Response]
-    N --> A
+    M --> P["Transcript"]
+    N --> P
+    O --> P
+
+    P --> Q["Gemma RIAS"]
+
+    J --> R["Acoustic Evidence"]
+    Q --> S["Conversational Evidence"]
+
+    R --> T["CFIC Decision Engine"]
+    S --> T
+
+    T --> U["Normalized Analysis Response"]
+    U --> A
 ```
-
-**Architecture status:** This diagram represents the target architecture. The uploaded repository's current Compose configuration still contains the legacy VMC-South and AASIST-L acoustic services. PellaV2 requires integration into the active inference pipeline before this diagram can be considered fully implemented.
 
 ### Architectural layers
 
 | Layer | Component | Responsibility |
 |---|---|---|
-| Client layer | VoiceShield | Audio submission and result consumption |
-| Public API | API Gateway | Authentication, validation, request handling and decision management |
-| Orchestration | Cloud Inference Orchestrator | Model coordination, language routing and inference normalization |
+| Client | VoiceShield | Audio upload and streaming |
+| Edge | Cloudflare | Public HTTPS/WSS ingress |
+| Gateway | FastAPI API Gateway | Validation, REST, WebSocket and request management |
+| Audio processing | Audio Decoder | Audio format normalization |
+| Orchestration | Cloud Inference Orchestrator | Model coordination and routing |
+| Acoustic intelligence | PellaV2 K12 INT8 | Synthetic speech detection |
 | Language intelligence | Open-Vakgyata | Language identification |
-| Speech intelligence | Whisper / IndicConformer | Speech transcription |
-| Acoustic intelligence | PellaV2 | Target synthetic-speech detection |
-| Conversational intelligence | Gemma RIAS | Transcript-based conversational risk assessment |
-| Decision intelligence | CFIC Decision Engine / TCED | Final risk classification and safety enforcement |
+| Speech intelligence | Whisper / IndicConformer | Transcription |
+| Conversational intelligence | Gemma RIAS | Conversational fraud assessment |
+| Decision intelligence | CFIC Decision Engine | Evidence aggregation and risk classification |
 
-### Service responsibilities
+### Docker Compose services
 
-| Service | Compose service | Intended internal port |
+The deployment includes the following services:
+
+| Service | Container | Internal Port |
 |---|---|---:|
-| API Gateway | `api-gateway` | 8000 |
-| Cloud Inference Orchestrator | `cloud-inference-orchestrator` | 8200 |
-| Language Identification | `model-lid` | 8301 |
-| English ASR | `model-asr-en` | 8311 |
-| Telugu ASR | `model-asr-te` | 8312 |
-| Hindi ASR | `model-asr-hi` | 8313 |
-| VMC-South (legacy wiring) | `model-vmc-south` | 8321 |
-| AASIST-L fallback (legacy wiring) | `model-aasist-fallback` | 8322 |
-| Gemma RIAS | `model-rias-gemma` | 8331 |
+| API Gateway | `cfic-api-gateway` | 8000 |
+| Inference Orchestrator | `cfic-inference-orchestrator` | 8200 |
+| Language Identification | `cfic-model-lid` | 8301 |
+| English ASR | `cfic-model-asr-en` | 8311 |
+| Telugu ASR | `cfic-model-asr-te` | 8312 |
+| Hindi ASR | `cfic-model-asr-hi` | 8313 |
+| PellaV2 | `cfic-model-pellav2` | 8321 |
+| VMC-South (legacy) | `cfic-model-vmc-south` | 8321 |
+| AASIST fallback (legacy) | `cfic-model-aasist-fallback` | 8322 |
+| Gemma RIAS | `cfic-model-rias-gemma` | 8331 |
+| Cloudflare Tunnel | `cfic-cloudflared` | Outbound tunnel |
 
-The internal port assignments must be checked against the current service configurations. Only the API Gateway publishes a host port in the supplied Compose configuration.
+Only selected services publish host ports. The API Gateway is the public application entry point. Model services communicate over private Docker networking.
 
----
-
-## 3. Hybrid Inference Pipeline
-
-### Path A — Acoustic intelligence
-
-The acoustic path evaluates audio independently of transcript content.
-
-Target processing:
-
-1. Receive the uploaded audio.
-2. Perform the required audio preprocessing.
-3. Execute PellaV2 inference.
-4. Normalize the model output.
-5. Return the acoustic prediction, score, and inference metadata.
-6. Supply acoustic evidence to the CFIC decision layer.
-
-**Selected acoustic detector:** PellaV2.
-
-The repository currently includes PellaV2 quantization assets under `pellav2-quantized-final/`. These assets are not yet connected to the supplied Compose inference services.
-
-### Path B — Conversational intelligence
-
-The conversational path performs the following operations:
-
-1. Open-Vakgyata identifies the language.
-2. The orchestrator validates the language identification status and confidence.
-3. The language router selects the corresponding ASR backend.
-4. ASR generates the transcript.
-5. Gemma RIAS evaluates the transcript.
-6. The result is normalized and passed to the decision layer.
-
-### Language routing
-
-| Language | Language code | ASR service | Model |
-|---|---|---|---|
-| English | `en` | `model-asr-en` | Whisper Base English |
-| Telugu | `te` | `model-asr-te` | IndicConformer Telugu |
-| Hindi | `hi` | `model-asr-hi` | IndicConformer Hindi |
-
-Unsupported languages must be reported explicitly rather than silently routed to an unrelated ASR model.
-
-When language identification is inconclusive, the orchestrator must not continue as though a valid transcript were available.
-
-### RIAS — Risk Intelligence Assessment System
-
-Gemma RIAS evaluates the generated transcript for suspicious conversational patterns, including:
-
-- Financial manipulation and payment requests.
-- Identity impersonation.
-- Threats and intimidation.
-- Artificial urgency and pressure.
-- Social-engineering tactics.
-- Suspicious instructions and deceptive intent.
-
-The selected local model configuration in the supplied Compose file is:
-
-| Parameter | Configuration |
-|---|---|
-| Model | Gemma 4 E2B IT |
-| Quantization | GGUF Q4_K_M |
-| Runtime | llama.cpp-based service |
-| Context size | 2048 |
-| Maximum generated tokens | 16 |
-| Threads | 4 |
-| Maximum concurrent requests | 2 |
-| Request timeout | 30 seconds |
-
-The current Compose configuration points to:
-
-`/app/weights/gemma-4-E2B-it-Q4_K_M.gguf`
-
-The model checkpoint must be supplied in the configured weights directory.
+**Note:** VMC-South and AASIST fallback services remain in the Compose configuration for legacy compatibility. PellaV2 is the selected acoustic detector.
 
 ---
 
-## 4. CFIC Decision Engine
+## 3. Three-Endpoint REST Architecture
 
-The CFIC Decision Engine combines available acoustic and conversational evidence into a normalized outcome.
+The API Gateway exposes three primary REST endpoints.
 
-### Supported outcomes
+### Endpoint 1: Acoustic Detection
 
-| Outcome | Description |
-|---|---|
-| `GENUINE` | Available evidence supports a non-suspicious classification |
-| `FAKE` | Acoustic evidence identifies potentially synthetic or manipulated speech |
-| `SUSPICIOUS` | Conversational evidence identifies a high-risk or potentially fraudulent interaction |
-| `INCONCLUSIVE` | Evidence is missing, invalid, conflicting, or insufficient |
+`POST /api/v1/detect`
 
-### Safety rules
+Purpose:
+- Submit audio for acoustic authenticity analysis.
+- Invoke the PellaV2 inference pipeline.
+- Generate spoof-detection predictions.
+- Return acoustic classification and confidence information.
 
-The decision layer must preserve the following behavior:
+### Endpoint 2: Conversational Risk Assessment
 
-1. A high-risk RIAS result must trigger `SUSPICIOUS`, regardless of an acoustic result indicating genuine audio.
-2. Missing or failed model inference must never be treated as proof that audio is genuine.
-3. Invalid risk levels must not silently default to low risk.
-4. Unsupported languages and unsuccessful transcription must be represented explicitly.
-5. Model timeouts and downstream errors must be propagated accurately.
-6. The system must preserve the distinction between acoustic authenticity and conversational intent.
+`POST /api/v1/risk-assessment`
 
-The Gateway implementation contains the decision-engine and TCED modules. The exact runtime behavior must be validated against the current tests and actual inference responses.
+Purpose:
+- Process audio through language identification and transcription.
+- Evaluate the resulting conversation using RIAS.
+- Identify potentially fraudulent or manipulative conversational patterns.
+- Return a structured conversational risk assessment.
 
----
+### Endpoint 3: Unified Analysis
 
-## 5. Model Stack
+`POST /api/v1/analyze`
 
-| Capability | Selected model | Purpose |
+Purpose:
+- Execute the combined VoiceShield analysis workflow.
+- Coordinate acoustic and conversational intelligence.
+- Aggregate available evidence.
+- Return a unified analysis response with global results and segment information.
+
+### REST API summary
+
+| Method | Endpoint | Function |
 |---|---|---|
-| Language identification | Open-Vakgyata | Spoken-language identification |
-| English ASR | Whisper Base English | English transcription |
-| Telugu ASR | IndicConformer Telugu | Telugu transcription |
-| Hindi ASR | IndicConformer Hindi | Hindi transcription |
-| Acoustic detection | PellaV2 | Synthetic and manipulated speech detection |
-| Conversational assessment | Gemma 4 E2B IT | Transcript-based fraud risk assessment |
+| POST | `/api/v1/detect` | Acoustic spoof detection |
+| POST | `/api/v1/risk-assessment` | Conversational risk assessment |
+| POST | `/api/v1/analyze` | Unified audio analysis |
+| GET | `/health` | API Gateway health |
 
-### Model selection decisions
+All audio upload endpoints accept multipart file uploads according to their respective request schemas.
 
-- PellaV2 is the selected acoustic detector.
-- Gemma RIAS is the selected conversational assessment model.
-- Qwen is excluded from the selected runtime architecture.
-- VMC-South and AASIST-L are legacy components that are not part of the target architecture.
-- Model weights are maintained separately from application source wherever possible.
+Example:
 
-### Model artifact management
-
-Before deploying a model checkpoint, document:
-
-- Model name and revision.
-- Source and licensing information.
-- Checkpoint filename.
-- SHA-256 checksum.
-- Quantization format.
-- Runtime requirements.
-- Memory footprint.
-- Benchmark results.
-
-Model artifacts should not be committed to the application repository unless explicitly approved.
-
-### PellaV2 quantization assets
-
-The uploaded repository contains:
-
-```text
-pellav2-quantized-final/
-├── 293mb/
-│   └── .gitkeep
-├── benchmark/
-│   ├── benchmark_results.json
-│   └── comparison.md
-├── config/
-│   ├── k12_calibration.json
-│   └── quantization_293mb.json
-├── tokenizer/
-│   └── README.md
-├── checksums.txt
-├── model_card.md
-└── README.md
+```powershell
+curl.exe -X POST "http://localhost:8000/api/v1/analyze" `
+  -H "X-API-Key: YOUR_API_KEY" `
+  -F "file=@sample.wav"
 ```
 
-This directory contains quantization documentation and benchmark artifacts. The model binaries are not included in the supplied ZIP. Confirm the final checkpoint, model polarity, and deployment contract before integrating PellaV2 into the running pipeline.
+Consult the live OpenAPI documentation for exact request and response schemas.
 
 ---
 
-## 6. Repository Structure
+## 4. Real-Time WebSocket Audio Streaming
 
-The following is the repository structure observed in the uploaded project archive, summarized by functional area.
+CFIC provides real-time audio analysis through:
+
+**Public WebSocket endpoint**
+
+```text
+wss://cfic-api.yuvatejasainadh.me/ws/v1/analyze
+```
+
+**Local WebSocket endpoint**
+
+```text
+ws://localhost:8000/ws/v1/analyze
+```
+
+The WebSocket implementation uses binary audio frames and JSON control messages.
+
+### Streaming architecture
+
+```mermaid
+flowchart TD
+    A["Audio Source"] --> B["WebSocket Client"]
+    B --> C["API Gateway WebSocket"]
+
+    C --> D["Streaming Session Manager"]
+    D --> E["Audio Window Buffer"]
+
+    E --> F["Bounded Processing Queue"]
+    F --> G["Inference Worker"]
+
+    G --> H["Cloud Inference Orchestrator"]
+    H --> I["PellaV2 / ASR / RIAS"]
+
+    I --> J["Window Prediction"]
+    J --> K["Progress Events"]
+
+    K --> B
+    J --> L["Global Aggregation"]
+    L --> M["Completed Response"]
+    M --> B
+```
+
+### Audio format
+
+The WebSocket endpoint accepts raw PCM audio only.
+
+| Property | Required value |
+|---|---|
+| Encoding | PCM signed 16-bit little-endian |
+| Sample rate | 16,000 Hz |
+| Channels | Mono |
+| Sample width | 16 bits |
+| Audio transport | Binary WebSocket frames |
+| Default inference window | 5 seconds |
+
+Compressed audio such as MP3, AAC, M4A, and Opus must not be sent directly through this WebSocket endpoint. Use the REST upload endpoints for compressed formats.
+
+### Five-second windowing
+
+The audio buffer reconstructs complete inference windows regardless of incoming network chunk boundaries.
+
+At 16 kHz mono PCM s16le:
+
+```text
+16,000 samples/second
+× 2 bytes/sample
+× 5 seconds
+
+= 160,000 bytes per complete window
+```
+
+Examples:
+
+| Audio Duration | PCM Payload | Processing |
+|---|---:|---|
+| 5 seconds | 160,000 bytes | 1 complete window |
+| 7 seconds | 224,000 bytes | 1 complete + 1 partial |
+| 12 seconds | 384,000 bytes | 2 complete + 1 partial |
+
+Partial windows are flushed during session finalization.
+
+### WebSocket protocol
+
+**Step 1: Connect**
+
+```text
+wss://cfic-api.yuvatejasainadh.me/ws/v1/analyze
+```
+
+**Step 2: Initialize the session**
+
+Send this JSON text frame:
+
+```json
+{
+  "type": "start",
+  "session_id": "session_001",
+  "audio_format": "pcm_s16le",
+  "sample_rate": 16000,
+  "channels": 1,
+  "window_duration": 5
+}
+```
+
+**Step 3: Receive readiness**
+
+The server responds with a `ready` event containing the session details and `window_bytes`.
+
+**Step 4: Send binary audio**
+
+Send raw PCM bytes in arbitrary-sized binary frames.
+
+The server reconstructs the exact five-second windows internally.
+
+**Step 5: Finalize**
+
+Send the following JSON text frame:
+
+```json
+{
+  "type": "end"
+}
+```
+
+The server flushes any remaining partial audio, completes queued inference work, and returns the aggregated result.
+
+### Server events
+
+| Event | Description |
+|---|---|
+| `ready` | Session initialized |
+| `window_received` | Audio window queued |
+| `prediction` | Incremental inference result |
+| `progress` | Processing progress |
+| `completed` | Final aggregated result |
+| `error` | Structured error information |
+
+### Example Python client
+
+Install:
+
+```powershell
+pip install websockets
+```
+
+Client:
+
+```python
+import asyncio
+import json
+import websockets
+
+async def stream_audio(pcm_bytes):
+    uri = "wss://cfic-api.yuvatejasainadh.me/ws/v1/analyze"
+
+    async with websockets.connect(uri) as ws:
+
+        await ws.send(json.dumps({
+            "type": "start",
+            "session_id": "python_client_001",
+            "audio_format": "pcm_s16le",
+            "sample_rate": 16000,
+            "channels": 1,
+            "window_duration": 5
+        }))
+
+        ready = json.loads(await ws.recv())
+        print("Ready:", ready)
+
+        for offset in range(0, len(pcm_bytes), 32000):
+            await ws.send(pcm_bytes[offset:offset + 32000])
+
+        await ws.send(json.dumps({
+            "type": "end"
+        }))
+
+        async for message in ws:
+            event = json.loads(message)
+            print(event)
+
+            if event.get("type") == "completed":
+                return event
+
+
+async def main():
+    with open("audio.pcm", "rb") as f:
+        pcm = f.read()
+
+    result = await stream_audio(pcm)
+    print("Final result:", result)
+
+
+asyncio.run(main())
+```
+
+The example expects an already decoded raw PCM file, not a WAV container with its header.
+
+### Streaming safeguards
+
+The implementation includes:
+
+- Independent session management.
+- Unique session identifiers.
+- Exact five-second audio-window buffering.
+- Partial final-window support.
+- Bounded processing queues.
+- Backpressure handling.
+- Idle timeout handling.
+- Session cleanup after disconnect.
+- Duplicate finalization protection.
+- Incremental prediction events.
+- Global result aggregation.
+
+Configuration includes maximum audio duration, buffer limits, queue capacity, and idle timeout.
+
+See `docs/WEBSOCKET_STREAMING.md` for the detailed protocol.
+
+---
+
+## 5. Audio Decoder and Format Support
+
+REST audio uploads support multiple common audio formats.
+
+The AudioDecoder converts supported audio into a canonical representation before inference.
+
+### Canonical audio representation
+
+```text
+Sample Rate: 16000 Hz
+Channels:    1 (Mono)
+Encoding:    PCM S16LE
+Container:   WAV
+```
+
+### Supported formats
+
+| Format | REST Upload | Decoder Verification |
+|---|---|---|
+| WAV | Yes | Verified |
+| MP3 | Yes | Verified |
+| M4A | Yes | Verified |
+| AAC | Yes | Verified |
+| FLAC | Yes | Verified |
+| OGG Vorbis | Yes | Verified |
+| OGG Opus | Yes | Verified |
+| WebM Opus | Yes | Verified |
+| AIFF | Yes | Verified |
+| CAF | Yes | Verified |
+| WMA | Yes | Verified |
+| AMR | Not verified | Not tested |
+
+### Decoder implementation
+
+Main components:
+
+```text
+api-gateway/
+├── app/
+│   └── services/
+│       ├── audio_decoder.py
+│       └── audio_service.py
+└── Dockerfile
+```
+
+The decoder uses:
+
+- FFmpeg and FFprobe.
+- SoundFile fallback where supported.
+- Subprocess execution with argument arrays.
+- Execution timeouts.
+- Input size and duration limits.
+- Temporary file cleanup.
+- Canonical audio conversion.
+
+### Security limits
+
+| Setting | Value |
+|---|---:|
+| Maximum REST audio size | 25 MiB |
+| Maximum REST audio duration | 120 seconds |
+| Maximum WebSocket audio duration | 300 seconds |
+| Decoder timeout | 15 seconds |
+
+See `docs/AUDIO_FORMAT_SUPPORT.md` for the compatibility matrix.
+
+---
+
+## 6. Acoustic Intelligence — PellaV2 K12 INT8
+
+PellaV2 is the selected acoustic deepfake detection model in CFIC.
+
+The deployed model uses a quantized K12 checkpoint to reduce CPU memory consumption and make inference practical in a constrained Docker environment.
+
+### Model information
+
+| Parameter | Value |
+|---|---|
+| Model | PellaV2 |
+| Architecture | Wav2Vec-BERT 2.0 based |
+| Variant | K12 |
+| Quantization | Dynamic INT8 |
+| Runtime | PyTorch CPU |
+| Checkpoint | `pellav2_k12_int8_final.pt` |
+| Checkpoint size | Approximately 293 MB |
+| Sample rate | 16 kHz |
+| Default threshold | 0.50 |
+
+### Model source
+
+Hugging Face:
+
+<https://huggingface.co/varunpadavala/cfic-pellav2-k12-int8>
+
+Pinned revision:
+
+```text
+7e07beb19629efd2edd959112d2cebf57cbcfb91
+```
+
+Checkpoint SHA-256:
+
+```text
+41c14cd6252fd3e94475b3277eb13b6f8fc463d5edf5b741b521f14bcfda0f98
+```
+
+### Configuration
+
+```text
+cloud-inference/models/pellav2/
+├── app/
+│   ├── config.py
+│   ├── model.py
+│   └── main.py
+├── config/
+│   ├── w2v_bert_config.json
+│   └── k12_calibration.json
+├── weights/
+│   └── pellav2_k12_int8_final.pt
+└── Dockerfile
+```
+
+### Runtime environment
+
+Important configuration variables:
+
+```env
+PELLAV2_USE_MOCK=false
+PELLAV2_CHECKPOINT_FORMAT=int8
+PELLAV2_MODEL_PATH=/app/weights/pellav2_k12_int8_final.pt
+PELLAV2_CONFIG_PATH=/app/config/w2v_bert_config.json
+PELLAV2_CALIBRATION_PATH=/app/config/k12_calibration.json
+PELLAV2_THRESHOLD=0.50
+```
+
+### Readiness verification
+
+Local model readiness:
+
+```powershell
+curl.exe -i http://localhost:8321/ready
+```
+
+Expected healthy response:
+
+```json
+{
+  "status": "ready",
+  "ready": true,
+  "model_loaded": true
+}
+```
+
+A successful readiness response confirms model loading. Real speech inference and classification accuracy must be validated separately.
+
+---
+
+## 7. Conversational Intelligence — LID, ASR and RIAS
+
+The conversational pipeline is coordinated by the Cloud Inference Orchestrator.
+
+### 7.1 Language Identification
+
+Selected model:
+
+```text
+Open-Vakgyata
+onecxi/open-vakgyata
+```
+
+Responsibilities:
+
+- Identify spoken language.
+- Return language codes and confidence.
+- Support language-specific inference routing.
+- Handle uncertain or unsupported language identification.
+
+### 7.2 Automatic Speech Recognition
+
+The language router selects an appropriate ASR service.
+
+| Language | Code | Model | Service |
+|---|---|---|---|
+| English | `en` | Whisper Base English | `model-asr-en` |
+| Telugu | `te` | IndicConformer Telugu | `model-asr-te` |
+| Hindi | `hi` | IndicConformer Hindi | `model-asr-hi` |
+
+Unsupported languages are not silently routed to an unrelated model.
+
+**Deployment note:** Telugu and Hindi ASR services currently default to mock mode in the supplied Compose configuration. Set up and validate their real model checkpoints before claiming production inference support.
+
+### 7.3 RIAS — Risk Intelligence Assessment System
+
+RIAS evaluates the recognized transcript for suspicious conversational behavior.
+
+Selected model:
+
+```text
+Gemma 4 E2B IT
+Quantization: GGUF Q4_K_M
+Runtime: llama.cpp-based service
+```
+
+Model configuration:
+
+| Parameter | Value |
+|---|---:|
+| Context size | 2048 |
+| Maximum output tokens | 16 |
+| CPU threads | 4 |
+| Concurrent requests | 2 |
+| Request timeout | 30 seconds |
+
+RIAS analyzes patterns including:
+
+- Financial manipulation.
+- Payment-related fraud.
+- Identity impersonation.
+- Threats and intimidation.
+- Artificial urgency.
+- Social-engineering tactics.
+- Suspicious instructions.
+- Deceptive conversational intent.
+
+The RIAS service operates independently of the acoustic detector.
+
+---
+
+## 8. CFIC Decision Engine
+
+The CFIC Decision Engine combines available evidence from acoustic and conversational intelligence.
+
+It maintains the distinction between audio authenticity and conversational intent.
+
+### Evidence sources
+
+| Evidence | Source |
+|---|---|
+| Synthetic speech confidence | PellaV2 |
+| Acoustic classification | PellaV2 |
+| Spoken language | LID |
+| Transcript | ASR |
+| Conversational risk | Gemma RIAS |
+
+### Classification outcomes
+
+| Outcome | Meaning |
+|---|---|
+| `GENUINE` | Available acoustic evidence supports genuine speech |
+| `FAKE` | Acoustic evidence identifies potentially synthetic or manipulated speech |
+| `SUSPICIOUS` | Conversational evidence identifies high-risk behavior |
+| `INCONCLUSIVE` | Available evidence is insufficient or unreliable |
+
+The precise result values exposed by each endpoint depend on its response schema.
+
+### Safety principles
+
+1. High-risk conversational evidence must not be dismissed because audio appears acoustically genuine.
+2. Failed inference must never be interpreted as proof of genuine speech.
+3. Missing or invalid model results must be represented explicitly.
+4. Unsupported languages must be handled safely.
+5. Conflicting evidence must be preserved rather than silently discarded.
+6. Model errors and timeouts must be distinguishable from successful low-risk predictions.
+
+---
+
+## 9. Public Deployment Architecture
+
+The public API is exposed through Cloudflare Tunnel.
+
+### Production endpoints
+
+| Interface | URL |
+|---|---|
+| Public API base | `https://cfic-api.yuvatejasainadh.me` |
+| Public WebSocket | `wss://cfic-api.yuvatejasainadh.me/ws/v1/analyze` |
+| Health check | `https://cfic-api.yuvatejasainadh.me/health` |
+| Local API | `http://localhost:8000` |
+| Local Swagger UI | `http://localhost:8000/docs` |
+| Local PellaV2 readiness | `http://localhost:8321/ready` |
+
+### Traffic flow
+
+```mermaid
+flowchart LR
+    A["External Client"] --> B["Cloudflare Edge"]
+    B --> C["Cloudflare Tunnel"]
+    C --> D["API Gateway :8000"]
+    D --> E["Private Docker Network"]
+    E --> F["Inference Orchestrator"]
+    F --> G["Independent Model Services"]
+```
+
+Cloudflare Tunnel provides public HTTPS and WSS ingress without requiring direct public exposure of individual inference services.
+
+Only the API Gateway should act as the external application entry point.
+
+---
+
+## 10. Repository Structure
 
 ```text
 CFIC-VoiceShield-HackVersion/
@@ -280,652 +723,442 @@ CFIC-VoiceShield-HackVersion/
 │   ├── app/
 │   │   ├── api/
 │   │   │   └── routes/
+│   │   │       ├── ws_analyze.py
+│   │   │       └── ...
 │   │   ├── core/
-│   │   │   ├── config.py
-│   │   │   ├── errors.py
-│   │   │   ├── rate_limiter.py
-│   │   │   └── security.py
 │   │   ├── middleware/
 │   │   ├── orchestration/
-│   │   │   ├── analysis_orchestrator.py
-│   │   │   └── decision_engine.py
 │   │   ├── schemas/
-│   │   ├── services/
-│   │   └── tced/
-│   ├── services/
-│   │   ├── pella/
-│   │   ├── rias/
-│   │   └── transcription/
+│   │   └── services/
+│   │       ├── audio_decoder.py
+│   │       ├── audio_service.py
+│   │       ├── audio_window_buffer.py
+│   │       └── streaming_session.py
 │   ├── tests/
-│   │   ├── contracts/
+│   │   ├── unit/
 │   │   ├── integration/
-│   │   └── unit/
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   └── .env.example
+│   │   └── contracts/
+│   └── Dockerfile
 │
 ├── cloud-inference/
 │   ├── orchestrator/
 │   │   ├── app/
 │   │   │   ├── api/
-│   │   │   ├── core/
 │   │   │   ├── routing/
 │   │   │   ├── schemas/
 │   │   │   └── services/
-│   │   ├── tests/
-│   │   └── Dockerfile
+│   │   └── tests/
 │   │
 │   ├── models/
 │   │   ├── lid/
-│   │   │   ├── app/
-│   │   │   ├── tests/
-│   │   │   └── weights/
 │   │   ├── asr/
 │   │   │   └── indicconformer/
 │   │   │       ├── english/
-│   │   │       ├── hindi/
-│   │   │       └── telugu/
-│   │   ├── rias/
+│   │   │       ├── telugu/
+│   │   │       └── hindi/
+│   │   ├── pellav2/
 │   │   │   ├── app/
-│   │   │   ├── scripts/
-│   │   │   ├── tests/
-│   │   │   └── weights/
+│   │   │   ├── config/
+│   │   │   ├── weights/
+│   │   │   └── Dockerfile
+│   │   ├── rias/
 │   │   ├── vmc-south/
 │   │   └── aasist-fallback/
 │   │
-│   ├── shared/
-│   │   ├── audio/
-│   │   ├── contracts/
-│   │   └── schemas/
-│   │
-│   └── llm-evaluation/
-│       ├── config/
-│       ├── datasets/
-│       ├── prompts/
-│       ├── results/
-│       ├── scripts/
-│       └── tests/
+│   └── shared/
 │
 ├── docs/
-│   ├── api-contracts/
-│   ├── architecture/
-│   ├── deployment/
-│   └── security/
+│   ├── WEBSOCKET_STREAMING.md
+│   └── AUDIO_FORMAT_SUPPORT.md
 │
 ├── infrastructure/
 │   ├── monitoring/
 │   ├── postgres/
 │   └── redis/
 │
-├── legacy/
-│   └── services/
-│
-├── pellav2-quantized-final/
-│   ├── benchmark/
-│   ├── config/
-│   ├── tokenizer/
-│   └── model_card.md
-│
 ├── scripts/
-│   ├── e2e_validation.py
-│   ├── run_local.sh
-│   ├── run_local.bat
-│   ├── run_tests.sh
-│   └── run_tests.bat
 │
 ├── docker-compose.yml
-├── pyproject.toml
+├── .env.example
 ├── requirements-dev.txt
-├── BRANCHES.txt
 └── README.md
 ```
 
----
-
-## 7. API Reference
-
-### API Gateway
-
-**Base URL**
-
-```text
-http://localhost:8000
-```
-
-**Interactive API documentation**
-
-```text
-http://localhost:8000/docs
-```
-
-**OpenAPI schema**
-
-```text
-http://localhost:8000/openapi.json
-```
-
-### Analyze audio
-
-```http
-POST /v1/analyze
-```
-
-Request format: `multipart/form-data`
-
-| Parameter | Type | Description |
-|---|---|---|
-| `file` | File | Audio recording to analyze |
-| `X-API-Key` | Header | Configured API authentication key |
-| `X-Request-ID` | Optional header | Request correlation identifier |
-
-The Gateway route documents WAV, MP3, FLAC, and OGG audio uploads.
-
-### Example request
-
-```bash
-curl -X POST "http://localhost:8000/v1/analyze" \
-  -H "X-API-Key: YOUR_API_KEY" \
-  -F "file=@sample.wav"
-```
-
-### Health endpoints
-
-The Gateway exposes health routes through its API routing modules. The orchestrator exposes:
-
-```http
-GET /health
-```
-
-Use the running application's `/docs` endpoint and route definitions as the authoritative source for exact endpoint behavior.
-
-### Internal inference endpoint
-
-The current orchestrator exposes:
-
-```http
-POST /v1/inference
-```
-
-It accepts multipart audio and optional tracking metadata:
-
-| Parameter | Description |
-|---|---|
-| `file` | Audio chunk |
-| `session_id` | Optional session identifier |
-| `chunk_index` | Sequential chunk number |
-| `timestamp_start_s` | Chunk start position |
-| `timestamp_end_s` | Chunk end position |
-
-This endpoint is internal and is not intended to be exposed as a public client API.
+This is a functional overview, not an exhaustive listing of every repository file.
 
 ---
 
-## 8. Docker Deployment
-
-CFIC uses Docker Compose to run the Gateway, orchestrator, and independent model-serving containers.
+## 11. Installation and Deployment
 
 ### Prerequisites
 
+- Windows 10/11, Linux, or macOS.
 - Docker Desktop or Docker Engine.
 - Docker Compose V2.
 - Git.
-- Python 3.10 or later for local development and test tooling.
-- Sufficient CPU and RAM for the selected model workloads.
-- Required model checkpoints and their licenses.
-- Network access for obtaining model artifacts when required.
+- Python 3.10 or later for local development.
+- Sufficient RAM and CPU resources.
+- Model checkpoints and required environment configuration.
 
-### 1. Clone the repository
+### Step 1: Clone the repository
 
-```bash
+```powershell
 git clone https://github.com/yuvatejasainadh/cfic-for-voice-shield-hwa.git
 
 cd cfic-for-voice-shield-hwa
 ```
 
-### 2. Configure environment
+### Step 2: Configure environment variables
 
-The repository contains an API Gateway environment template:
-
-```text
-api-gateway/.env.example
-```
-
-Create and configure the local environment:
-
-```bash
-cp api-gateway/.env.example api-gateway/.env
-```
-
-On Windows PowerShell:
+Create the root environment file using the supplied template:
 
 ```powershell
-Copy-Item api-gateway/.env.example api-gateway/.env
+Copy-Item .env.example .env
 ```
 
-Set an appropriate local API key and any required credentials.
+Configure the required values, including:
 
-Never commit real API keys, tokens, passwords, or private credentials.
+```env
+CFIC_API_KEY=your-local-api-key
+CLOUDFLARE_TUNNEL_TOKEN=your-tunnel-token
+```
 
-**Note:** The supplied Compose file also uses root-level variable substitutions. Review `docker-compose.yml` and the individual service settings to ensure the variables are available in the Compose environment. A service-specific `.env` file is not automatically a root Compose environment file.
+Configure model-specific environment variables as needed.
 
-### 3. Prepare model weights
+Never commit real credentials.
 
-The model services use weight directories mounted into their containers.
+The API Gateway also has service-specific configuration. Check the relevant `.env.example` files and Compose variable references.
 
-Important directories include:
+### Step 3: Prepare model checkpoints
+
+Ensure that required model weights are available in their configured directories.
+
+Important model directories:
 
 ```text
 cloud-inference/models/lid/weights/
 cloud-inference/models/asr/indicconformer/english/weights/
 cloud-inference/models/asr/indicconformer/telugu/weights/
 cloud-inference/models/asr/indicconformer/hindi/weights/
+cloud-inference/models/pellav2/weights/
 cloud-inference/models/rias/weights/
 ```
 
-Use the corresponding service documentation for model filenames and checkpoint requirements.
-
-The Gemma RIAS service expects:
+PellaV2 requires:
 
 ```text
-gemma-4-E2B-it-Q4_K_M.gguf
+pellav2_k12_int8_final.pt
 ```
 
-at the configured model path.
+Gemma RIAS requires its configured GGUF checkpoint.
 
-The PellaV2 checkpoint must be separately obtained and integrated into an appropriate service before live PellaV2 inference is available through Compose.
+Follow model-specific instructions for downloading and validating artifacts.
 
-### 4. Validate Compose configuration
+### Step 4: Validate Docker Compose
 
-```bash
+```powershell
 docker compose config
 ```
 
-Resolve any missing environment variables, invalid Dockerfile paths, and service configuration errors before building.
+Resolve missing variables and invalid configurations before proceeding.
 
-### 5. Build the containers
+### Step 5: Build services
 
-```bash
+```powershell
 docker compose build
 ```
 
-### 6. Start the services
+### Step 6: Start the application
 
-```bash
+```powershell
 docker compose up -d
 ```
 
-### 7. Verify container status
+### Step 7: Verify containers
 
-```bash
+```powershell
 docker compose ps
 ```
 
-Inspect the Gateway and orchestrator logs:
+### Step 8: Verify API Gateway
 
-```bash
-docker compose logs --tail=100 api-gateway
-docker compose logs --tail=100 cloud-inference-orchestrator
+```powershell
+curl.exe -i http://localhost:8000/health
 ```
 
-Inspect individual model logs:
+### Step 9: Verify PellaV2
 
-```bash
-docker compose logs --tail=100 model-lid
-docker compose logs --tail=100 model-asr-en
-docker compose logs --tail=100 model-asr-te
-docker compose logs --tail=100 model-asr-hi
-docker compose logs --tail=100 model-rias-gemma
+```powershell
+curl.exe -i http://localhost:8321/ready
 ```
 
-### 8. Access the API
+### Step 10: Access Swagger UI
 
 ```text
 http://localhost:8000/docs
 ```
 
-### 9. Stop the application
+### Useful Docker commands
 
-```bash
+```powershell
+# All service logs
+docker compose logs -f
+
+# API Gateway
+docker compose logs -f api-gateway
+
+# Inference orchestrator
+docker compose logs -f cloud-inference-orchestrator
+
+# PellaV2
+docker compose logs -f model-pellav2
+
+# Stop services
 docker compose down
+
+# Rebuild a specific service
+docker compose build api-gateway
+
+# Restart a specific service
+docker compose restart api-gateway
 ```
 
-This removes the running containers and networks but preserves named volumes unless explicitly instructed otherwise.
-
-Avoid using `docker compose down -v` when preserving cached model files is important.
+Avoid `docker compose down -v` when preserving model caches and named volumes.
 
 ---
 
-## 9. Configuration and Security
+## 12. Testing and Validation
 
-### API protection
-
-The API Gateway provides:
-
-- API-key authentication through `X-API-Key`.
-- In-memory sliding-window rate limiting.
-- Maximum upload size validation.
-- Empty payload rejection.
-- Request ID propagation.
-- Structured error handling.
-
-### Documented defaults
-
-| Setting | Default |
-|---|---:|
-| API request limit | 30 requests |
-| Rate-limit window | 60 seconds |
-| Maximum audio size | 25 MiB |
-| Gateway downstream timeout | 30 seconds |
-
-Actual values are controlled by the application configuration and the Compose environment. Confirm effective runtime settings before deployment.
-
-### Network security
-
-The Compose configuration defines:
-
-- `cfic-public-network`
-- `cfic-internal-network`
-
-Only the API Gateway publishes port `8000` to the host in the supplied configuration.
-
-The orchestrator and model services communicate using Docker service DNS names over the internal network.
-
-### Security practices
-
-- Keep credentials in local environment files or a secrets manager.
-- Never log authentication tokens or private API keys.
-- Avoid storing raw uploaded audio unnecessarily.
-- Protect sensitive transcripts and risk-assessment results.
-- Restrict model endpoints to internal service communication.
-- Use request IDs for debugging and distributed tracing.
-- Use appropriately licensed and consented audio data for evaluation.
-
----
-
-## 10. Testing and Validation
-
-The repository contains unit, integration, and contract tests across the Gateway, orchestrator, LID, ASR, and RIAS areas.
+The repository includes unit and integration tests for audio decoding, buffering, WebSocket sessions, and REST API behavior.
 
 ### Install development dependencies
 
-```bash
+```powershell
 pip install -r requirements-dev.txt
 ```
 
-### Run all tests
+### Run the completed regression suite
 
-From the appropriate project/test environment:
-
-```bash
-python -m pytest -v
+```powershell
+.venv\Scripts\python.exe -m pytest `
+  api-gateway/tests/unit/test_audio_decoder.py `
+  api-gateway/tests/unit/test_audio_window_buffer.py `
+  api-gateway/tests/integration/test_ws_analyze.py `
+  api-gateway/tests/integration/test_api_v1_endpoints.py -q
 ```
 
-### Gateway tests
+### Verified regression baseline
 
-```bash
-cd api-gateway
+The following results were verified after the feature integration and compatibility fix:
 
-python -m pytest tests/unit -v
-python -m pytest tests/contracts -v
-python -m pytest tests/integration -v
-```
+| Test Suite | Tests |
+|---|---:|
+| Audio Decoder | 5 |
+| Audio Window Buffer | 13 |
+| WebSocket Integration | 4 |
+| REST API v1 Regression | 9 |
+| **Total** | **31/31 passed** |
 
-### Orchestrator tests
+These are previously verified results, not a guarantee that every future checkout or deployment will pass without running the tests.
 
-```bash
-cd cloud-inference/orchestrator
+### WebSocket validation
 
-python -m pytest tests -v
-```
+The public WebSocket endpoint was tested using:
 
-### LID tests
+| Test | Description | Result |
+|---|---|---|
+| A | Basic 5-second streaming | PASS |
+| B | 7-second irregular chunk streaming | PASS |
+| C | 12-second multi-window streaming | PASS |
+| D | Concurrent independent sessions | PASS |
+| E | Invalid protocol and disconnect handling | PASS |
 
-```bash
-cd cloud-inference/models/lid
+Additional checks included:
 
-python -m pytest tests -v
-```
+- Public HTTPS health.
+- Public WSS handshake.
+- Cloudflare Tunnel forwarding.
+- PellaV2 readiness.
+- Audio window reconstruction.
+- Partial-window finalization.
+- Session isolation.
 
-### RIAS tests
+**Evaluation qualification:** Synthetic audio fixtures were used in the reported transport and buffering tests. Those tests establish streaming and pipeline behavior, not deepfake classification accuracy. Real speech and spoofed speech must be evaluated separately.
 
-```bash
-cd cloud-inference/models/rias
+### Recommended real-audio evaluation
 
-python -m pytest tests -v
-```
+Use consented, appropriately labeled recordings:
 
-### End-to-end validation
+- Genuine human speech.
+- AI-generated speech.
+- Voice-cloned speech.
+- Partially manipulated speech.
+- English recordings.
+- Telugu recordings.
+- Hindi recordings.
 
-The repository includes:
+Measure:
 
-```text
-scripts/e2e_validation.py
-scripts/e2e_results.json
-```
-
-Use the supplied validation scripts and review their results before reporting integration success.
-
-### Recommended validation checklist
-
-- [ ] Gateway authentication works.
-- [ ] Upload size and format validation work.
-- [ ] Request IDs are propagated correctly.
-- [ ] LID returns an expected language and confidence.
-- [ ] English ASR returns usable transcription.
-- [ ] Telugu ASR returns usable transcription.
-- [ ] Hindi ASR returns usable transcription.
-- [ ] RIAS returns valid structured risk results.
-- [ ] Acoustic detection returns validated predictions.
-- [ ] Orchestrator routes requests correctly.
-- [ ] Gateway correctly consumes downstream responses.
-- [ ] TCED enforces the high-risk override.
-- [ ] Missing evidence produces safe outcomes.
-- [ ] Downstream timeout and service failure behavior is correct.
-- [ ] Full audio upload works through `/v1/analyze`.
-
-A passing container health check is not proof of successful model inference. Mock inference must not be presented as real model accuracy or real deepfake detection performance.
+- Accuracy.
+- Precision.
+- Recall.
+- F1-score.
+- Equal Error Rate (EER).
+- False Acceptance Rate.
+- False Rejection Rate.
+- Segment-level confidence.
+- Inference latency.
+- Peak memory consumption.
 
 ---
 
-## 11. Model Evaluation
+## 13. Security and Reliability
 
-The repository contains evaluation resources for RIAS under:
+### API security
 
-```text
-cloud-inference/llm-evaluation/
-```
+The API Gateway provides configuration for:
 
-These include:
+- API-key authentication.
+- Request validation.
+- Audio upload size restrictions.
+- Rate limiting.
+- Request identifiers.
+- Structured error handling.
 
-- Evaluation configuration.
-- Risk-assessment rubric.
-- Dataset manifest.
-- Development, validation, and test datasets.
-- Prompt definitions.
-- Model evaluation scripts.
-- Comparison results.
-- Robustness tests.
+### Infrastructure security
 
-Model evaluations should report:
+- Keep model-serving endpoints private.
+- Expose only the API Gateway through Cloudflare Tunnel.
+- Store secrets outside version control.
+- Avoid logging sensitive audio or authentication data.
+- Validate file formats before processing.
+- Apply appropriate request and inference timeouts.
+- Preserve independent session state during WebSocket processing.
 
-| Metric | Purpose |
-|---|---|
-| Accuracy | Overall classification correctness |
-| Precision | Reliability of positive risk predictions |
-| Recall | Ability to identify relevant risk cases |
-| F1-score | Balance of precision and recall |
-| WER | Speech transcription quality |
-| Latency | Inference response time |
-| Model size | Deployment footprint |
-| Memory | Runtime resource consumption |
+### Reliability
 
-For PellaV2, record the test dataset, checkpoint, quantization type, score polarity, threshold, EER, and latency.
+The architecture supports:
 
-For ASR, evaluate each language independently using suitable language-specific datasets.
+- Independent service health checks.
+- Bounded WebSocket queues.
+- Audio buffer limits.
+- Session cleanup.
+- Downstream error reporting.
+- Model readiness checks.
+- Independent model containers.
 
-For RIAS, use a fixed evaluation dataset and consistent risk labels across model comparisons.
-
-Do not report benchmark results without the corresponding evaluation method and test conditions.
+A healthy Docker container does not automatically imply successful inference. Model readiness and actual inference should be validated independently.
 
 ---
 
-## 12. Team — Prompt Pirates
+## 14. Team — Prompt Pirates
 
 **Organization:** SAI Labs  
 **Event:** HackWithAditya 2026
 
-| Contributor | Designation | Primary Responsibilities |
+| Contributor | Role | Primary Responsibilities |
 |---|---|---|
-| **Yuvateja Sainadh** | Applied AI Engineer, Systems Architect & Cloud Infrastructure Architect | Overall system architecture, applied AI integration, API Gateway, inference orchestration, decision engine, Docker infrastructure, service integration, system validation and technical coordination |
-| **Pallavi** | Cloud Engineer | Telugu ASR cloud service packaging, containerization, service deployment, API integration, infrastructure validation and speech inference testing |
-| **Varshu** | Cloud Engineer | Hindi ASR cloud service packaging, containerization, service deployment, API integration, infrastructure validation and speech inference testing |
-| **Varun** | MLOps Architect & ML Infrastructure Engineer | PellaV2 model optimization, quantization, artifact management, model packaging, benchmark analysis, inference infrastructure and reproducible deployment |
-| **David** | ML Engineer | Machine-learning pipeline development, model integration, inference validation, evaluation experiments, model performance analysis and ML component development |
+| Yuvateja Sainadh | Applied AI Engineer, Systems Architect & Cloud Infrastructure Architect | CFIC architecture, API Gateway, inference orchestration, decision engine, Docker infrastructure, service integration and system validation |
+| Pallavi | Cloud Engineer | Telugu ASR containerization, service deployment and integration |
+| Varshu | Cloud Engineer | Hindi ASR containerization, service deployment and integration |
+| Varun | MLOps Architect & ML Infrastructure Engineer | PellaV2 optimization, quantization, model packaging, benchmarks and deployment |
+| David | ML Engineer | ML pipeline development, model integration, evaluation and inference validation |
 
-### Team ownership principles
-
-- System architecture and component interfaces are coordinated centrally.
-- Cloud Engineers own the deployment and integration of their assigned ASR services.
-- The MLOps Architect owns model artifact readiness and optimized inference packaging.
-- The ML Engineer contributes to model development, evaluation, and inference quality.
-- Shared infrastructure and API contract changes are reviewed before integration.
-
-These are team ownership areas, not a claim of verified individual Git contributions. Refer to repository history and pull requests for actual contribution records.
+Team responsibilities describe assigned ownership areas. Refer to Git history and pull requests for verified individual code contributions.
 
 ---
 
-## 13. Development and Collaboration Workflow
+## 15. Development Workflow
 
-All contributors should follow a controlled Git workflow.
+All contributors should use feature branches and reviewed integration changes.
 
-1. Fetch the latest `main` branch.
-2. Create a feature branch for the assigned component.
-3. Keep changes scoped to the agreed task.
-4. Follow the existing service contracts and directory structure.
-5. Run component-level tests.
-6. Validate the relevant Docker build.
-7. Verify service health and real inference where applicable.
-8. Update relevant documentation.
-9. Open a pull request against `main`.
-10. Complete code review and integration validation before merging.
-
-### Git workflow example
-
-```bash
+```powershell
+# Update main
 git switch main
 git pull origin main
 
-git switch -c feature/component-name
+# Create a feature branch
+git switch -c feat/your-feature-name
 
-# Implement changes and run tests
+# Implement and test changes
 
-git add .
-git commit -m "feat: describe component integration"
+# Stage reviewed files
+git add <files>
 
-git push -u origin feature/component-name
+# Commit
+git commit -m "feat: describe your changes"
+
+# Push
+git push -u origin feat/your-feature-name
 ```
 
-Never commit:
+### Development principles
 
-- API keys and credentials.
-- Local `.env` files.
-- Large unapproved model binaries.
-- Private audio recordings.
-- Temporary benchmark outputs that are not intended for version control.
-
----
-
-## 14. Current Repository Status and Integration Priorities
-
-The uploaded repository should be understood as a development snapshot, not proof that every target component is already operational.
-
-| Area | Repository evidence | Status |
-|---|---|---|
-| API Gateway | FastAPI implementation, API routes and tests | Implemented in source |
-| Cloud Inference Orchestrator | Routing, service clients, schemas and tests | Implemented in source |
-| Open-Vakgyata LID | Container, service code and weights directory | Present |
-| English ASR | Whisper Base English service | Present |
-| Telugu ASR | IndicConformer Telugu service | Present; mock mode defaults to true in Compose |
-| Hindi ASR | IndicConformer Hindi service | Present; mock mode defaults to true in Compose |
-| Gemma RIAS | Container, runtime configuration and evaluation assets | Present |
-| PellaV2 | Quantization and benchmark documentation | Integration into active Compose pipeline pending |
-| VMC-South | Legacy service and active Compose wiring | Present in snapshot; excluded from target architecture |
-| AASIST-L | Legacy service and active Compose wiring | Present in snapshot; excluded from target architecture |
-| Automated validation | Unit, integration, contract and E2E test assets | Present; execution results must be verified separately |
-
-### Priority integration work
-
-**1. Complete PellaV2 integration**
-
-- Confirm the final quantized checkpoint.
-- Validate score polarity and prediction thresholds.
-- Add the PellaV2 model-serving service.
-- Define its inference API contract.
-- Wire it into the orchestrator and Compose configuration.
-- Remove obsolete VMC-South and AASIST-L wiring through reviewed changes.
-- Validate the full acoustic path.
-
-**2. Validate ASR services**
-
-- Confirm Telugu and Hindi model checkpoints.
-- Disable mock modes for live inference evaluation.
-- Measure language-specific WER, latency and resource utilization.
-- Verify language routing and error propagation.
-
-**3. Validate Gemma RIAS**
-
-- Confirm the exact GGUF checkpoint and checksum.
-- Verify structured output parsing.
-- Measure latency and memory consumption.
-- Validate conversational risk behavior using the evaluation datasets.
-
-**4. Complete end-to-end validation**
-
-- Test the complete upload-to-decision workflow.
-- Verify API-to-orchestrator response parsing.
-- Test model failure and timeout behavior.
-- Validate all decision-engine outcomes.
-- Record reproducible benchmark evidence.
-
-**5. Improve deployment readiness**
-
-- Review environment-variable handling.
-- Validate Docker health checks.
-- Improve model artifact distribution.
-- Add production-grade monitoring and tracing.
-- Document reproducible setup procedures.
+1. Preserve existing API contracts.
+2. Keep model services independently deployable.
+3. Avoid unnecessary cross-service dependencies.
+4. Add unit tests for new functionality.
+5. Validate integration behavior.
+6. Update documentation alongside architectural changes.
+7. Review Docker configuration before merging.
+8. Never commit secrets, credentials, private audio, or unapproved model binaries.
 
 ---
 
-## 15. Known Limitations
+## 16. Current Architecture and Limitations
 
-- The uploaded Compose configuration still contains legacy acoustic services.
-- PellaV2 assets are present but are not wired into the active Compose inference pipeline.
-- Telugu and Hindi ASR Compose services default to mock mode.
-- The presence of a model directory does not guarantee that its checkpoint is available.
-- Model accuracy and performance must be confirmed using real inference and documented test datasets.
-- Local Docker health does not guarantee successful end-to-end analysis.
-- Model resource consumption may vary substantially across hardware.
-- Production deployment requires additional operational, security and monitoring validation.
+| Component | Status |
+|---|---|
+| FastAPI API Gateway | Implemented |
+| Three REST analysis endpoints | Implemented |
+| Public Cloudflare Tunnel | Deployed and verified |
+| Public WebSocket streaming | Implemented and E2E tested |
+| Five-second audio window buffering | Implemented and tested |
+| Partial audio-window processing | Implemented and tested |
+| AudioDecoder | Implemented and format-tested |
+| PellaV2 K12 INT8 runtime | Integrated and readiness-tested |
+| Language identification | Integrated |
+| English ASR | Integrated |
+| Telugu ASR | Service available; mock mode defaults to true |
+| Hindi ASR | Service available; mock mode defaults to true |
+| Gemma RIAS | Integrated |
+| CFIC decision and aggregation | Implemented |
+| Real-world multilingual accuracy validation | Requires dedicated evaluation |
+
+### Important limitations
+
+- WebSocket streaming accepts raw PCM s16le only.
+- Compressed audio must be submitted through REST.
+- Telugu and Hindi ASR require real-model deployment and validation rather than mock mode.
+- Synthetic transport tests do not establish spoof-detection accuracy.
+- Model resource consumption depends on the host environment.
+- The Compose configuration still contains legacy VMC-South and AASIST services.
+- Production deployment requires continued security, monitoring, and real-audio validation.
 
 ---
 
-## 16. Roadmap
+## 17. Roadmap
 
-- [ ] Complete PellaV2 integration.
-- [ ] Remove obsolete VMC-South and AASIST-L runtime wiring.
-- [ ] Finalize optimized model artifact distribution.
-- [ ] Validate real English, Telugu and Hindi ASR inference.
-- [ ] Validate Gemma RIAS structured risk assessment.
-- [ ] Stabilize orchestration and error propagation.
-- [ ] Complete end-to-end decision-engine validation.
-- [ ] Improve monitoring, observability and tracing.
-- [ ] Establish reproducible model benchmarks.
-- [ ] Prepare production-ready deployment automation.
+- [x] Establish decoupled microservices architecture.
+- [x] Integrate PellaV2 K12 INT8 inference runtime.
+- [x] Implement REST audio analysis.
+- [x] Implement multi-format audio decoding.
+- [x] Implement WebSocket real-time audio streaming.
+- [x] Implement five-second window buffering.
+- [x] Implement partial-window processing.
+- [x] Implement concurrent streaming sessions.
+- [x] Deploy public API using Cloudflare Tunnel.
+- [x] Complete WebSocket integration tests.
+- [x] Complete REST and audio decoder regression tests.
+- [ ] Validate real-world spoof-detection accuracy.
+- [ ] Complete real Telugu and Hindi ASR deployment validation.
+- [ ] Benchmark multilingual end-to-end inference.
+- [ ] Improve production observability and monitoring.
+- [ ] Complete production hardening and deployment automation.
 
 ---
 
-## 17. Project Identity
+## 18. Project Identity
 
 **CloudForge Intelligence Core (CFIC) × VoiceShield**
 
@@ -933,6 +1166,8 @@ The uploaded repository should be understood as a development snapshot, not proo
 **Organization:** SAI Labs  
 **Event:** HackWithAditya 2026
 
-CFIC provides the intelligence, orchestration, and decision infrastructure that enables VoiceShield to analyze voice authenticity and conversational risk through independent and explainable machine-learning services.
+CFIC provides the distributed intelligence, orchestration, and decision infrastructure behind VoiceShield.
+
+By combining acoustic authenticity analysis with multilingual conversational risk assessment, VoiceShield aims to make voice interactions safer, more transparent, and more resistant to AI-powered impersonation and fraud.
 
 **Prompt Pirates — Building Intelligence. Securing Voices.**
