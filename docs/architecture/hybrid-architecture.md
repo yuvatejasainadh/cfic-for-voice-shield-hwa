@@ -104,10 +104,37 @@ The system is strictly divided into two decoupled subsystems:
 
 ---
 
-## 3. Decision Engine & Locked Safety Rules
+## 3. Decision Engine & Locked Safety Rules (TCED Complete Policy)
 
-The Decision Engine (`api-gateway/app/tced/decision_policy.py`) enforces strict safety guarantees:
-1. **Locked Safety Override:** If conversational analysis returns `HIGH` risk, the final outcome **MUST BE `SUSPICIOUS`** (`HIGH_RIAS_OVERRIDE`), regardless of acoustic detector score.
-2. **Fail-Safe Fallback:** If upstream model services fail, time out, or produce missing evidence, the system returns `INCONCLUSIVE`. It **never silently classifies an error as `GENUINE`**.
-3. **Invalid Risk Guard:** Malformed or unrecognized risk levels immediately trigger `INCONCLUSIVE` (`INVALID_RIAS_RISK_LEVEL`).
-4. **Unsupported Language Guard:** Unsupported spoken languages skip ASR and RIAS and yield `INCONCLUSIVE` (`PARTIAL_EVIDENCE_POLICY_TBD`).
+The Decision Engine (`api-gateway/app/orchestration/decision_engine.py`) enforces strict safety guarantees across an authoritative 15-combination matrix:
+
+### Authoritative 15-Combination Decision Matrix
+
+| Acoustic | RIAS | Final Outcome | Reason Code |
+| :--- | :--- | :--- | :--- |
+| **FAKE** | **LOW** | `FAKE` | `ACOUSTIC_SPOOF_DETECTED` |
+| **FAKE** | **MEDIUM** | `FAKE` | `ACOUSTIC_SPOOF_DETECTED` |
+| **FAKE** | **HIGH** | `FAKE` | `ACOUSTIC_SPOOF_DETECTED` |
+| **FAKE** | **UNAVAILABLE** | `FAKE` | `ACOUSTIC_SPOOF_DETECTED` |
+| **FAKE** | **INVALID** | `FAKE` | `ACOUSTIC_SPOOF_DETECTED` |
+| **GENUINE** | **LOW** | `GENUINE` | `ACOUSTIC_GENUINE_CONFIRMED` |
+| **GENUINE** | **MEDIUM** | `INCONCLUSIVE` | `EVIDENCE_CONFLICT` |
+| **GENUINE** | **HIGH** | `SUSPICIOUS` | `HIGH_RIAS_OVERRIDE` |
+| **GENUINE** | **UNAVAILABLE** | `INCONCLUSIVE` | `RIAS_EVIDENCE_UNAVAILABLE` |
+| **GENUINE** | **INVALID** | `INCONCLUSIVE` | `INVALID_RIAS_RISK_LEVEL` |
+| **UNAVAILABLE** | **LOW** | `INCONCLUSIVE` | `ACOUSTIC_EVIDENCE_UNAVAILABLE` |
+| **UNAVAILABLE** | **MEDIUM** | `INCONCLUSIVE` | `INSUFFICIENT_EVIDENCE` |
+| **UNAVAILABLE** | **HIGH** | `SUSPICIOUS` | `HIGH_RIAS_OVERRIDE` |
+| **UNAVAILABLE** | **UNAVAILABLE** | `INCONCLUSIVE` | `INSUFFICIENT_EVIDENCE` |
+| **UNAVAILABLE** | **INVALID** | `INCONCLUSIVE` | `INVALID_RIAS_RISK_LEVEL` |
+
+### Core Decision Priorities
+1. **Priority 1 (Acoustic Spoof Priority):** Acoustic `FAKE` takes absolute precedence (`FAKE`, `ACOUSTIC_SPOOF_DETECTED`) over all RIAS states (`LOW`, `MEDIUM`, `HIGH`, `UNAVAILABLE`, `INVALID`). Acoustic spoof evidence is never downgraded.
+2. **Priority 2 (High Risk Override):** When acoustic detection returns `GENUINE` or `UNAVAILABLE`, but RIAS returns `HIGH`, the final outcome is `SUSPICIOUS` (`HIGH_RIAS_OVERRIDE`).
+3. **Priority 3 (Invalid Risk Guard):** When acoustic is not `FAKE` and RIAS returns an invalid or unrecognized risk level, the outcome is `INCONCLUSIVE` (`INVALID_RIAS_RISK_LEVEL`). Malformed data is never silently treated as low risk.
+4. **Priority 4 (Confirmed GENUINE):** `GENUINE` is exclusively produced by `Acoustic GENUINE + RIAS LOW` (`ACOUSTIC_GENUINE_CONFIRMED`).
+5. **Priority 5 (Remaining Evidence Handling):**
+   - `GENUINE + MEDIUM` returns `INCONCLUSIVE` (`EVIDENCE_CONFLICT`). Medium risk conversational anomalies preclude declaring authentic genuine.
+   - `GENUINE + UNAVAILABLE` returns `INCONCLUSIVE` (`RIAS_EVIDENCE_UNAVAILABLE`). Missing semantic risk prevents silent genuine pass-through.
+   - `UNAVAILABLE + LOW` returns `INCONCLUSIVE` (`ACOUSTIC_EVIDENCE_UNAVAILABLE`). Low semantic risk is not proof of authentic speech.
+   - `UNAVAILABLE + MEDIUM/UNAVAILABLE` returns `INCONCLUSIVE` (`INSUFFICIENT_EVIDENCE`). Missing evidence cannot prove authenticity.

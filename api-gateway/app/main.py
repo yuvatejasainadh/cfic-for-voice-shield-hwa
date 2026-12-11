@@ -4,6 +4,8 @@ import uuid
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from app.api.routes import router
+from app.api.routes.ws_analyze import router as ws_analyze_router
+from app.api.v1.router import router as api_v1_router
 from app.core.config import settings
 from app.core.errors import CFICException
 from app.schemas.health import HealthResponse
@@ -80,12 +82,12 @@ async def root_health() -> HealthResponse:
             "cloud_inference_configured": str(bool(settings.cloud_inference_url)),
             "pella_url_configured": str(bool(settings.pella_base_url)),
             "transcription_url_configured": str(bool(settings.transcription_base_url)),
-            "askdrip_llm_configured": str(
-                bool(settings.askdrip_llm_base_url and settings.askdrip_llm_api_key)
-            ),
+            "rias_url_configured": str(bool(settings.rias_service_url)),
         },
     )
 
 
 # Mount versioned API routes
 app.include_router(router, prefix="/v1")
+app.include_router(api_v1_router, prefix="/api/v1")
+app.include_router(ws_analyze_router)

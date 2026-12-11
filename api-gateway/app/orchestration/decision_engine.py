@@ -3,24 +3,75 @@
 Synthesizes acoustic spoof evidence with semantic conversational risk to
 produce a deterministic final verdict: GENUINE, FAKE, SUSPICIOUS, or INCONCLUSIVE.
 
-Locked Safety Rules:
-1. If semantic risk analysis returns HIGH, the final outcome MUST be SUSPICIOUS
-   (Reason: HIGH_RIAS_OVERRIDE), regardless of acoustic detector verdict.
-2. If semantic risk analysis returns an invalid/unrecognized risk level, it must never
-   be defaulted to LOW; it returns INCONCLUSIVE (Reason: INVALID_RIAS_RISK_LEVEL).
-3. If components fail, time out, or provide missing/partial evidence, the system
-   returns INCONCLUSIVE. It never silently classifies an error as GENUINE.
+The TCED Complete Policy implements an authoritative 15-combination matrix across:
+- Acoustic evidence: FAKE, GENUINE, UNAVAILABLE
+- RIAS evidence: LOW, MEDIUM, HIGH, UNAVAILABLE, INVALID
+
+Decision Priority Order:
+1. Priority 1 — Acoustic FAKE:
+   If acoustic evidence is FAKE, outcome is always FAKE (Reason: ACOUSTIC_SPOOF_DETECTED).
+   RIAS must never override or downgrade acoustic spoof evidence.
+2. Priority 2 — RIAS HIGH:
+   If acoustic is not FAKE and RIAS is HIGH, outcome is SUSPICIOUS (Reason: HIGH_RIAS_OVERRIDE).
+3. Priority 3 — Evidence Validity (RIAS INVALID):
+   If acoustic is not FAKE and RIAS returns an invalid/unparseable risk level,
+   outcome is INCONCLUSIVE (Reason: INVALID_RIAS_RISK_LEVEL). Invalid risk is never defaulted to LOW.
+4. Priority 4 — Confirmed GENUINE:
+   Only Acoustic GENUINE + RIAS LOW is allowed to produce GENUINE (Reason: ACOUSTIC_GENUINE_CONFIRMED).
+5. Priority 5 — Remaining Evidence Combinations:
+   - GENUINE + MEDIUM -> INCONCLUSIVE (Reason: EVIDENCE_CONFLICT)
+   - GENUINE + UNAVAILABLE -> INCONCLUSIVE (Reason: RIAS_EVIDENCE_UNAVAILABLE)
+   - UNAVAILABLE + LOW -> INCONCLUSIVE (Reason: ACOUSTIC_EVIDENCE_UNAVAILABLE)
+   - UNAVAILABLE + MEDIUM -> INCONCLUSIVE (Reason: INSUFFICIENT_EVIDENCE)
+   - UNAVAILABLE + UNAVAILABLE -> INCONCLUSIVE (Reason: INSUFFICIENT_EVIDENCE)
 """
 
 from typing import Any
-from app.schemas.analysis import FinalOutcome, RiskLevel
+from app.schemas.analysis import FinalOutcome, ReasonCode, RiskLevel
 
 
 class DecisionEngine:
     """Fuses multi-modal evidence streams into final decision verdicts."""
 
-    def __init__(self, calibrated: bool = False):
+    def __init__(self, calibrated: bool = True):
         self.calibrated = calibrated
+
+    @staticmethod
+    def _classify_acoustic(spoof: dict[str, Any] | None) -> str:
+        """Classify raw acoustic evidence into FAKE, GENUINE, or UNAVAILABLE."""
+        if not spoof or not isinstance(spoof, dict):
+            return "UNAVAILABLE"
+        status = str(spoof.get("status", "")).lower().strip()
+        if status != "success":
+            return "UNAVAILABLE"
+        raw_pred = spoof.get("prediction")
+        if not raw_pred:
+            return "UNAVAILABLE"
+        pred = str(raw_pred).upper().strip()
+        if pred == "FAKE":
+            return "FAKE"
+        if pred == "GENUINE":
+            return "GENUINE"
+        return "UNAVAILABLE"
+
+    @staticmethod
+    def _classify_rias(risk: dict[str, Any] | None) -> str:
+        """Classify raw RIAS risk evidence into LOW, MEDIUM, HIGH, UNAVAILABLE, or INVALID."""
+        if not risk or not isinstance(risk, dict):
+            return "UNAVAILABLE"
+        status = str(risk.get("status", "")).lower().strip()
+        if status != "success":
+            return "UNAVAILABLE"
+        raw_risk = risk.get("risk_level")
+        if raw_risk is None:
+            return "INVALID"
+        if isinstance(raw_risk, RiskLevel):
+            risk_str = raw_risk.value
+        else:
+            risk_str = str(raw_risk).upper().strip()
+        if risk_str in {RiskLevel.LOW.value, RiskLevel.MEDIUM.value, RiskLevel.HIGH.value}:
+            return risk_str
+        return "INVALID"
 
     def decide(
         self,
@@ -30,62 +81,59 @@ class DecisionEngine:
         """Synthesize acoustic detection and conversational risk.
 
         Args:
-            spoof_res: Acoustic detector result dict (from VMC-South, AASIST, or legacy Pella)
-            risk_res: Semantic risk analysis result dict (from RIAS / RiskService)
+            spoof_res: Acoustic detector result dict (from PellaV2, VMC-South, or AASIST)
+            risk_res: Semantic risk analysis result dict (from RIAS / Gemma)
 
         Returns:
             tuple[FinalOutcome, str]: (final_outcome, reason_code)
         """
-        spoof = spoof_res or {}
-        risk = risk_res or {}
+        acoustic = self._classify_acoustic(spoof_res)
+        rias = self._classify_rias(risk_res)
 
-        spoof_status = spoof.get("status")
-        risk_status = risk.get("status")
-        raw_risk = risk.get("risk_level")
-        risk_level_val = raw_risk.value if isinstance(raw_risk, RiskLevel) else (str(raw_risk) if raw_risk else None)
+        # PRIORITY 1: Acoustic FAKE
+        # Absolute precedence: spoof evidence must never be downgraded by RIAS
+        if acoustic == "FAKE":
+            return FinalOutcome.FAKE, ReasonCode.ACOUSTIC_SPOOF_DETECTED.value
 
-        # RULE 1: Locked Safety Override - HIGH risk forces SUSPICIOUS
-        if risk_status == "success" and risk_level_val == RiskLevel.HIGH.value:
-            return FinalOutcome.SUSPICIOUS, "HIGH_RIAS_OVERRIDE"
+        # PRIORITY 2: RIAS HIGH
+        # High conversational/semantic risk overrides GENUINE or UNAVAILABLE acoustic evidence
+        if rias == "HIGH":
+            return FinalOutcome.SUSPICIOUS, ReasonCode.HIGH_RIAS_OVERRIDE.value
 
-        # RULE 2: Validate semantic risk validity if reported success
-        if risk_status == "success":
-            valid_risk_levels = {r.value for r in RiskLevel}
-            if risk_level_val not in valid_risk_levels:
-                return FinalOutcome.INCONCLUSIVE, "INVALID_RIAS_RISK_LEVEL"
+        # PRIORITY 3: RIAS INVALID
+        # Invalid risk data must never be defaulted to LOW or treated as authentic
+        if rias == "INVALID":
+            return FinalOutcome.INCONCLUSIVE, ReasonCode.INVALID_RIAS_RISK_LEVEL.value
 
-        # RULE 3: Check component success
-        spoof_ok = spoof_status == "success" and spoof.get("prediction") is not None
-        risk_ok = risk_status == "success" and risk_level_val in {
-            RiskLevel.LOW.value,
-            RiskLevel.MEDIUM.value,
-        }
+        # Uncalibrated engine check (for pre-calibration staging environments)
+        if (
+            not self.calibrated
+            and acoustic == "GENUINE"
+            and rias in {"LOW", "MEDIUM"}
+        ):
+            return FinalOutcome.INCONCLUSIVE, ReasonCode.TCED_CALIBRATION_TBD.value
 
-        # If both components failed to provide valid output
-        if not spoof_ok and not risk_ok:
-            return FinalOutcome.INCONCLUSIVE, "INSUFFICIENT_EVIDENCE"
+        # PRIORITY 4: Confirmed GENUINE
+        # Only Acoustic GENUINE + RIAS LOW is allowed to produce GENUINE
+        if acoustic == "GENUINE" and rias == "LOW":
+            return FinalOutcome.GENUINE, ReasonCode.ACOUSTIC_GENUINE_CONFIRMED.value
 
-        # If only one component succeeded (partial evidence)
-        if not spoof_ok or not risk_ok:
-            return FinalOutcome.INCONCLUSIVE, "PARTIAL_EVIDENCE_POLICY_TBD"
+        # PRIORITY 5: Remaining combinations (All yield INCONCLUSIVE)
+        if acoustic == "GENUINE":
+            if rias == "MEDIUM":
+                return FinalOutcome.INCONCLUSIVE, ReasonCode.EVIDENCE_CONFLICT.value
+            if rias == "UNAVAILABLE":
+                return FinalOutcome.INCONCLUSIVE, ReasonCode.RIAS_EVIDENCE_UNAVAILABLE.value
 
-        # RULE 5: Calibrated score fusion or TBD placeholder
-        if not self.calibrated:
-            return FinalOutcome.INCONCLUSIVE, "TCED_CALIBRATION_TBD"
+        if acoustic == "UNAVAILABLE":
+            if rias == "LOW":
+                return FinalOutcome.INCONCLUSIVE, ReasonCode.ACOUSTIC_EVIDENCE_UNAVAILABLE.value
+            if rias in {"MEDIUM", "UNAVAILABLE"}:
+                return FinalOutcome.INCONCLUSIVE, ReasonCode.INSUFFICIENT_EVIDENCE.value
 
-        return self._evaluate_calibrated_fusion(spoof, risk)
-
-    def _evaluate_calibrated_fusion(
-        self, spoof: dict[str, Any], risk: dict[str, Any]
-    ) -> tuple[FinalOutcome, str]:
-        """Calibrated mathematical fusion once empirical weights are verified."""
-        prediction = (spoof.get("prediction") or "").upper()
-        if prediction == "FAKE":
-            return FinalOutcome.FAKE, "ACOUSTIC_SPOOF_DETECTED"
-        elif prediction == "GENUINE":
-            return FinalOutcome.GENUINE, "ACOUSTIC_GENUINE_CONFIRMED"
-        return FinalOutcome.INCONCLUSIVE, "UNRESOLVED_SCORE"
+        # Unreachable fail-safe
+        return FinalOutcome.INCONCLUSIVE, ReasonCode.INSUFFICIENT_EVIDENCE.value
 
 
-decision_engine = DecisionEngine()
+decision_engine = DecisionEngine(calibrated=True)
 decide = decision_engine.decide  # export functional alias for backward compatibility

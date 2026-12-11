@@ -1,0 +1,1 @@
+d21aedfb52e2f87706c2753715a29665482b0f4a034800c31579df5d458559ac  weights/pellav2_detector.pt
