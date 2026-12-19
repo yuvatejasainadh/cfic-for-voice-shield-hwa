@@ -9,7 +9,8 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.config import settings
-from app.core.security import extract_ws_api_key, validate_api_key
+from app.core.firebase_auth import authenticate_ws_connection, persist_user_report
+from app.core.rate_limiter import check_ws_rate_limit, ws_upgrade_rate_limiter
 from app.services.deepfake_report import build_deepfake_report
 from app.services.audio_window_buffer import AudioBufferError
 from app.services.streaming_session import (
@@ -104,8 +105,11 @@ async def _inference_worker(
 @router.websocket("/ws/v1/analyze")
 async def websocket_analyze(websocket: WebSocket) -> None:
     """WebSocket endpoint for real-time 5-second windowed audio streaming."""
-    api_key = extract_ws_api_key(websocket)
-    if not validate_api_key(api_key):
+    if not check_ws_rate_limit(ws_upgrade_rate_limiter, websocket, scope="ws_v1_upgrade"):
+        await websocket.close(code=1013)
+        return
+    principal = await authenticate_ws_connection(websocket)
+    if principal is None:
         await websocket.close(code=1008)
         return
 
@@ -191,6 +195,7 @@ async def websocket_analyze(websocket: WebSocket) -> None:
                 channels=channels,
                 audio_format=audio_format,
                 window_duration=window_duration,
+                owner_user_id=principal.user_id,
             )
         except MaxSessionsExceededError as exc:
             await _send_json_safe(
@@ -370,6 +375,16 @@ async def websocket_analyze(websocket: WebSocket) -> None:
                     completion["audio_analysis"] = canonical_report["audio_analysis"]
                     completion["segments"] = canonical_report["segments"]
                     completion["summary"] = canonical_report["summary"]
+                    if principal.is_firebase:
+                        report_id = await persist_user_report(
+                            websocket,
+                            principal,
+                            session_id=session.session_id,
+                            analysis_result={"task": "ws_deepfake_detection", **completion},
+                            risk_level=str((canonical_report.get("final_verdict") or {}).get("risk_level", "")),
+                        )
+                        if report_id:
+                            completion["report_id"] = report_id
                     await _send_json_safe(websocket, completion)
                     logger.info(
                         "ws_session_completed",

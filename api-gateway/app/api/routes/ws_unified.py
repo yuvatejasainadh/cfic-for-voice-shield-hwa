@@ -16,9 +16,11 @@ from typing import Any, Dict, Literal, Optional, Set
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.core.audio_crypto import EncryptedAudioSpool
 from app.core.concurrency import concurrency_manager
 from app.core.config import settings
-from app.core.security import extract_ws_api_key, validate_api_key
+from app.core.firebase_auth import authenticate_ws_connection, persist_user_report
+from app.core.rate_limiter import check_ws_rate_limit, ws_upgrade_rate_limiter
 from app.services.deepfake_report import build_deepfake_report
 from app.services.audio_decoder import AudioDecodeError, audio_decoder
 from app.services.audio_window_buffer import (
@@ -67,6 +69,7 @@ class UnifiedWSSession:
     session_id: str
     request_id: str
     mode: OperatingMode
+    owner_user_id: Optional[str] = None
     sample_rate: int = 16000
     channels: int = 1
     audio_format: str = "pcm_s16le"
@@ -80,8 +83,8 @@ class UnifiedWSSession:
     window_queue: Optional[asyncio.Queue[Optional[AudioWindow]]] = None
     segment_predictions: list[Dict[str, Any]] = field(default_factory=list)
     failed_windows: list[Dict[str, Any]] = field(default_factory=list)
-    spool: tempfile.SpooledTemporaryFile = field(
-        default_factory=lambda: tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    spool: EncryptedAudioSpool = field(
+        default_factory=lambda: EncryptedAudioSpool(max_memory_bytes=1024 * 1024)
     )
 
     def append_chunk(self, chunk: bytes, write_spool: bool = True) -> None:
@@ -91,8 +94,7 @@ class UnifiedWSSession:
         self.total_bytes += len(chunk)
 
     def read_all(self) -> bytes:
-        self.spool.seek(0)
-        return self.spool.read()
+        return self.spool.read_all()
 
     def close(self) -> None:
         if self.window_buffer is not None:
@@ -305,12 +307,16 @@ def _aggregate_deepfake_segments(session: UnifiedWSSession) -> tuple[Dict[str, A
 async def unified_websocket_analyze(websocket: WebSocket) -> None:
     """Unified WebSocket endpoint supporting deepfake_detection, risk_assessment, and combined modes."""
     _log_ws_event("INFO", "WS_CONNECTION_RECEIVED", endpoint="/ws/analyze")
-    api_key = extract_ws_api_key(websocket)
-    if not validate_api_key(api_key):
-        _log_ws_event("WARNING", "WS_AUTH_FAILED", endpoint="/ws/analyze", reason="missing_or_invalid_header")
+    if not check_ws_rate_limit(ws_upgrade_rate_limiter, websocket, scope="ws_upgrade"):
+        _log_ws_event("WARNING", "WS_RATE_LIMITED", endpoint="/ws/analyze")
+        await websocket.close(code=1013)
+        return
+    principal = await authenticate_ws_connection(websocket)
+    if principal is None:
+        _log_ws_event("WARNING", "WS_AUTH_FAILED", endpoint="/ws/analyze", reason="invalid_credentials")
         await websocket.close(code=1008)
         return
-    _log_ws_event("INFO", "WS_AUTH_SUCCESS", endpoint="/ws/analyze")
+    _log_ws_event("INFO", "WS_AUTH_SUCCESS", endpoint="/ws/analyze", auth_type=principal.auth_type)
 
     async with _sessions_lock:
         if len(_active_sessions) >= settings.ws_max_concurrent_sessions:
@@ -472,6 +478,14 @@ async def unified_websocket_analyze(websocket: WebSocket) -> None:
 
         async with _sessions_lock:
             if session_id in _active_sessions:
+                existing_owner = _active_sessions[session_id].owner_user_id
+                if existing_owner != principal.user_id:
+                    _log_ws_event(
+                        "WARNING",
+                        "WS_SESSION_CONFLICT_DENIED",
+                        endpoint="/ws/analyze",
+                        session_id=session_id,
+                    )
                 await _send_json_safe(
                     websocket,
                     {
@@ -524,6 +538,7 @@ async def unified_websocket_analyze(websocket: WebSocket) -> None:
                 session_id=session_id,
                 request_id=request_id,
                 mode=mode,  # type: ignore[arg-type]
+                owner_user_id=principal.user_id,
                 sample_rate=sample_rate,
                 channels=channels,
                 audio_format=audio_format,
@@ -896,16 +911,37 @@ async def unified_websocket_analyze(websocket: WebSocket) -> None:
             else:
                 overall_status = "failed"
 
-        await _send_json_safe(
-            websocket,
-            {
-                "type": "final_result",
-                "session_id": session.session_id,
-                "mode": session.mode,
-                "status": overall_status,
-                "results": results,
-            },
-        )
+        final_payload: Dict[str, Any] = {
+            "type": "final_result",
+            "session_id": session.session_id,
+            "mode": session.mode,
+            "status": overall_status,
+            "results": results,
+        }
+        if principal.is_firebase:
+            risk_data = (results.get("risk_assessment") or {}).get("data") or {}
+            df_data = (results.get("deepfake_detection") or {}).get("data") or {}
+            derived_risk = str(
+                risk_data.get("risk_level")
+                or (df_data.get("final_verdict") or {}).get("risk_level")
+                or ""
+            )
+            report_id = await persist_user_report(
+                websocket,
+                principal,
+                session_id=session.session_id,
+                analysis_result={
+                    "task": f"ws_{session.mode}",
+                    "mode": session.mode,
+                    "status": overall_status,
+                    "results": results,
+                },
+                risk_level=derived_risk,
+            )
+            if report_id:
+                final_payload["report_id"] = report_id
+
+        await _send_json_safe(websocket, final_payload)
         _log_ws_event("INFO", "FINAL_RESULT_SEND_COMPLETED", session_id=session.session_id, request_id=session.request_id, mode=session.mode, status=overall_status)
 
     except WebSocketDisconnect:

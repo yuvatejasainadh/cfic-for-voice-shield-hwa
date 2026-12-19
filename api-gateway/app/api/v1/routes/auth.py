@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.firebase_auth import AuthenticatedUser, get_current_user
+from app.core.rate_limiter import auth_rate_limiter, enforce_rate_limit
 from app.db.database import (
     create_audit_log,
     create_ws_ticket,
@@ -19,7 +20,16 @@ from app.db.database import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+async def _enforce_auth_rate_limit(request: Request) -> None:
+    enforce_rate_limit(auth_rate_limiter, request, scope="auth")
+
+
+router = APIRouter(
+    prefix="/auth",
+    tags=["Authentication"],
+    dependencies=[Depends(_enforce_auth_rate_limit)],
+)
 
 
 class RegisterProfileRequest(BaseModel):
@@ -96,9 +106,23 @@ async def logout(
 
 @router.post("/ws-ticket", response_model=WsTicketResponse)
 async def issue_ws_ticket_endpoint(
+    request: Request,
     current_user: AuthenticatedUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Issue a short-lived, single-use WebSocket connection ticket persisted in PostgreSQL."""
     ticket, ttl = await create_ws_ticket(session, uuid.UUID(current_user.id))
+    await create_audit_log(
+        session,
+        user_id=uuid.UUID(current_user.id),
+        action="WS_TICKET_CREATED",
+        resource_type="ws_ticket",
+        resource_id=current_user.id,
+        metadata={
+            "auth_type": "firebase",
+            "expires_in_seconds": ttl,
+            "reason": "issued",
+        },
+        request_id=getattr(request.state, "request_id", ""),
+    )
     return WsTicketResponse(ticket=ticket, expires_in_seconds=ttl)

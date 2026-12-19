@@ -85,6 +85,12 @@ async def get_user_by_uid(session: AsyncSession, firebase_uid: str) -> User | No
     return result.scalar_one_or_none()
 
 
+async def get_user_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:
+    """Fetch a user profile by internal UUID primary key."""
+    result = await session.execute(select(User).where(User.id == user_id))
+    return result.scalar_one_or_none()
+
+
 async def provision_user_idempotent(
     session: AsyncSession,
     firebase_uid: str,
@@ -135,6 +141,21 @@ async def update_user_role(
         update(User)
         .where(User.firebase_uid == firebase_uid)
         .values(role=new_role, updated_at=datetime.now(timezone.utc))
+    )
+    await session.flush()
+    return await get_user_by_uid(session, firebase_uid)
+
+
+async def update_user_status(
+    session: AsyncSession, firebase_uid: str, new_status: str
+) -> User | None:
+    """Update a user's account_status ('active' or 'disabled') (admin-only operation)."""
+    if new_status not in VALID_STATUSES:
+        raise ValueError(f"Invalid account status: {new_status}")
+    await session.execute(
+        update(User)
+        .where(User.firebase_uid == firebase_uid)
+        .values(account_status=new_status, updated_at=datetime.now(timezone.utc))
     )
     await session.flush()
     return await get_user_by_uid(session, firebase_uid)
@@ -211,7 +232,7 @@ async def get_report_by_id(session: AsyncSession, report_id: uuid.UUID) -> Repor
 
 
 async def list_reports_for_user(
-    session: AsyncSession, user_id: uuid.UUID, limit: int = 50
+    session: AsyncSession, user_id: uuid.UUID, limit: int = 50, offset: int = 0
 ) -> list[Report]:
     """List reports owned by a specific user."""
     result = await session.execute(
@@ -219,8 +240,34 @@ async def list_reports_for_user(
         .where(Report.user_id == user_id)
         .order_by(Report.created_at.desc())
         .limit(limit)
+        .offset(offset)
     )
     return list(result.scalars().all())
+
+
+async def list_all_reports(
+    session: AsyncSession,
+    limit: int = 100,
+    offset: int = 0,
+    user_id: uuid.UUID | None = None,
+) -> list[Report]:
+    """List analysis reports across users (admin-only operation)."""
+    stmt = select(Report)
+    if user_id is not None:
+        stmt = stmt.where(Report.user_id == user_id)
+    stmt = stmt.order_by(Report.created_at.desc()).limit(limit).offset(offset)
+    result = await session.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def delete_report_by_id(session: AsyncSession, report_id: uuid.UUID) -> bool:
+    """Delete a report by UUID. Returns True if a row was deleted."""
+    report = await get_report_by_id(session, report_id)
+    if report is None:
+        return False
+    await session.delete(report)
+    await session.flush()
+    return True
 
 
 def _hash_ticket(raw_ticket: str) -> str:

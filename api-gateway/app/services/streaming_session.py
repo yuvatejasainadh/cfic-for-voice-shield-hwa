@@ -28,6 +28,7 @@ class StreamingSession:
     request_id: str
     buffer: AudioWindowBuffer
     queue: asyncio.Queue[Optional[AudioWindow]]
+    owner_user_id: Optional[str] = None
     created_at: float = field(default_factory=time.perf_counter)
     last_activity_at: float = field(default_factory=time.perf_counter)
     processing_state: str = "initialized"
@@ -55,6 +56,7 @@ class StreamingSessionManager:
         channels: int,
         audio_format: str,
         window_duration: float,
+        owner_user_id: Optional[str] = None,
     ) -> StreamingSession:
         async with self._lock:
             if len(self._sessions) >= settings.ws_max_concurrent_sessions:
@@ -76,6 +78,7 @@ class StreamingSessionManager:
                 request_id=str(uuid.uuid4()),
                 buffer=buffer,
                 queue=asyncio.Queue(maxsize=settings.ws_queue_maxsize),
+                owner_user_id=owner_user_id,
             )
             self._sessions[session_id] = session
             return session

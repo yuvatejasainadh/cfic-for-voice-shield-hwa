@@ -1,9 +1,11 @@
 """Risk assessment route (POST /api/v1/risk-assessment)."""
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from app.api.routes.analyze import get_request_id, verify_api_key_and_rate_limit
 from app.core.concurrency import concurrency_manager
-from app.core.errors import CFICException, ErrorResponse
+from app.core.config import settings
+from app.core.errors import AudioPayloadTooLargeException, CFICException, ErrorResponse
+from app.core.firebase_auth import RequestPrincipal, persist_user_report
 from app.schemas.v1_endpoints import RiskAssessmentResponse
 from app.services.audio_decoder import AudioDecodeError, audio_decoder
 from app.services.audio_service import audio_service
@@ -24,7 +26,8 @@ router = APIRouter()
     ),
     responses={
         400: {"model": ErrorResponse, "description": "Missing, empty, or corrupted audio payload"},
-        401: {"model": ErrorResponse, "description": "Missing or invalid API key"},
+        401: {"model": ErrorResponse, "description": "Missing or invalid authentication credentials"},
+        403: {"model": ErrorResponse, "description": "Disabled user account or insufficient role"},
         413: {"model": ErrorResponse, "description": "Audio payload too large"},
         415: {"model": ErrorResponse, "description": "Unsupported audio format"},
         422: {"model": ErrorResponse, "description": "Unsupported or uncertain audio language"},
@@ -35,12 +38,18 @@ router = APIRouter()
 )
 async def assess_risk(
     request: Request,
+    http_response: Response,
     file: UploadFile = File(..., description="Audio file payload (WAV/MP3/FLAC/OGG)"),
-    _: None = Depends(verify_api_key_and_rate_limit),
+    principal: RequestPrincipal = Depends(verify_api_key_and_rate_limit),
 ) -> RiskAssessmentResponse:
     """Validate audio and run LID -> ASR -> RIAS-Gemma without PellaV2."""
     req_id = get_request_id(request)
-    content = await file.read()
+    content = await file.read(settings.max_audio_bytes + 1)
+    if len(content) > settings.max_audio_bytes:
+        raise AudioPayloadTooLargeException(
+            max_bytes=settings.max_audio_bytes,
+            actual_bytes=len(content),
+        )
     filename = file.filename or "audio.wav"
     content_type = file.content_type or "audio/wav"
 
@@ -63,6 +72,20 @@ async def assess_risk(
             content_type="audio/wav",
             request_id=req_id,
         )
+
+    if principal.is_firebase:
+        result_payload = (
+            result.model_dump(mode="json") if hasattr(result, "model_dump") else dict(result)
+        )
+        report_id = await persist_user_report(
+            request,
+            principal,
+            session_id=req_id,
+            analysis_result={"task": "risk_assessment", **result_payload},
+            risk_level=str(result_payload.get("risk_level", "")),
+        )
+        if report_id:
+            http_response.headers["X-Report-ID"] = report_id
 
     return RiskAssessmentResponse(
         success=True,

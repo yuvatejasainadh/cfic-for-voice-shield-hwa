@@ -24,26 +24,33 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+_DEV_ENVIRONMENTS = frozenset({"development", "dev", "test", "testing", "local"})
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "https://voice-shield.yuvatejasainadh.me",
-    ],
+    allow_origins=settings.cors_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
 )
 
 
 @app.middleware("http")
 async def add_request_id_and_tracing(request: Request, call_next):
-    """Ensure every request has an X-Request-ID header attached to both request state and response."""
+    """Attach X-Request-ID tracing and hardened security response headers."""
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
 
     response: Response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "no-store")
+    if settings.environment.strip().lower() not in _DEV_ENVIRONMENTS:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
     return response
 
 
@@ -107,9 +114,19 @@ app.include_router(ws_analyze_router)
 app.include_router(ws_unified_router)
 
 
+@app.on_event("startup")
+async def on_startup() -> None:
+    """Clean up expired temporary audio files on startup."""
+    from app.services.audio_service import audio_service
+
+    audio_service.cleanup_expired_audio()
+
+
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
-    """Dispose PostgreSQL connection pool on application shutdown."""
+    """Dispose PostgreSQL connection pool and clean up expired audio on shutdown."""
     from app.db.database import dispose_db
+    from app.services.audio_service import audio_service
 
+    audio_service.cleanup_expired_audio()
     await dispose_db()

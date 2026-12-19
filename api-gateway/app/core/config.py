@@ -34,6 +34,28 @@ class Settings(BaseSettings):
     max_audio_duration_seconds: float = 120.0  # 2 minutes max audio duration
     rate_limit_max_tracked_clients: int = 10000
 
+    # Distributed Rate Limiting (Redis) & Per-Group Limits
+    redis_url: str = ""
+    auth_rate_limit_requests: int = 30
+    reports_rate_limit_requests: int = 60
+    admin_rate_limit_requests: int = 60
+    ws_upgrade_rate_limit_requests: int = 30
+
+    # Audio Protection (Encryption at Rest & Retention)
+    audio_encryption_key: str = ""
+    audio_retention_seconds: int = 3600
+
+    @model_validator(mode="after")
+    def _validate_audio_encryption_key_for_environment(self) -> "Settings":
+        env = self.environment.strip().lower()
+        if env not in {"development", "dev", "test", "testing", "local"}:
+            if not self.audio_encryption_key.strip():
+                raise ValueError(
+                    "CFIC_AUDIO_ENCRYPTION_KEY must be explicitly configured "
+                    f"when environment={self.environment!r}."
+                )
+        return self
+
     # Queueing & Concurrency Limits
     max_concurrent_inferences: int = 10
     max_queue_capacity: int = 20
@@ -68,6 +90,16 @@ class Settings(BaseSettings):
     ws_processing_timeout_seconds: float = 90.0
     ws_max_concurrent_sessions: int = 50
     ws_default_window_duration_seconds: float = 5.0
+
+    # CORS & WebSocket Origin Hardening
+    cors_allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "https://voice-shield.yuvatejasainadh.me",
+    ]
+    ws_allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "https://voice-shield.yuvatejasainadh.me",
+    ]
 
     # Firebase Authentication & RBAC Settings
     firebase_project_id: str = ""

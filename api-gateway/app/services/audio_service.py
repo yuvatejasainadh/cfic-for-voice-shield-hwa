@@ -2,9 +2,11 @@
 
 import io
 import os
+import time
 import uuid
 from typing import Any, BinaryIO, List
 from fastapi import UploadFile
+from app.core.audio_crypto import decrypt_audio_bytes, encrypt_audio_bytes
 from app.core.config import settings
 from app.core.errors import (
     AudioDurationTooLongException,
@@ -197,14 +199,63 @@ class AudioService:
         }
 
     def store_audio_temporarily(self, audio_bytes: bytes, filename: str | None = None) -> str:
-        """Save audio to a managed storage location for job processing."""
+        """Encrypt and save audio to a managed storage directory with strict extension validation."""
+        raw_name = filename or "audio.wav"
+        if ".." in raw_name or "/" in raw_name or "\\" in raw_name:
+            raise UnsupportedAudioFormatException(
+                "Invalid audio filename: path traversal characters are not allowed."
+            )
+
+        ext = os.path.splitext(raw_name)[1].lower() or ".wav"
+        if ext not in ALLOWED_EXTENSIONS:
+            raise UnsupportedAudioFormatException(
+                f"Unsupported audio file extension: '{ext}'."
+            )
+
         os.makedirs(self.storage_dir, exist_ok=True)
+        base_dir = os.path.realpath(self.storage_dir)
         file_id = str(uuid.uuid4())
-        ext = os.path.splitext(filename or "audio.wav")[1] or ".wav"
-        dest_path = os.path.join(self.storage_dir, f"{file_id}{ext}")
+        dest_path = os.path.realpath(os.path.join(base_dir, f"{file_id}{ext}.enc"))
+        if os.path.commonpath([base_dir, dest_path]) != base_dir:
+            raise UnsupportedAudioFormatException("Resolved audio storage path escapes storage directory.")
+
+        encrypted = encrypt_audio_bytes(audio_bytes)
         with open(dest_path, "wb") as f:
-            f.write(audio_bytes)
+            f.write(encrypted)
+        try:
+            os.chmod(dest_path, 0o600)
+        except OSError:
+            pass
         return dest_path
+
+    def read_temporary_audio(self, path: str) -> bytes:
+        """Read and decrypt an audio file stored by store_audio_temporarily()."""
+        with open(path, "rb") as f:
+            return decrypt_audio_bytes(f.read())
+
+    def cleanup_expired_audio(self, max_age_seconds: int | None = None) -> int:
+        """Delete expired managed audio files (.enc or allowed audio extensions) from storage_dir."""
+        if not os.path.isdir(self.storage_dir):
+            return 0
+        ttl = max_age_seconds if max_age_seconds is not None else settings.audio_retention_seconds
+        now = time.time()
+        removed = 0
+        for entry in os.scandir(self.storage_dir):
+            if not entry.is_file():
+                continue
+            name_lower = entry.name.lower()
+            is_managed = name_lower.endswith(".enc") or any(
+                name_lower.endswith(ext) for ext in ALLOWED_EXTENSIONS
+            )
+            if not is_managed:
+                continue
+            try:
+                if (now - entry.stat().st_mtime) >= ttl:
+                    os.remove(entry.path)
+                    removed += 1
+            except OSError:
+                continue
+        return removed
 
     def plan_5s_chunks(
         self, duration_seconds: float, window_seconds: float = 5.0, overlap_seconds: float = 0.5

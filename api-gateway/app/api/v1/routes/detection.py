@@ -1,10 +1,11 @@
 """Deepfake detection route (POST /api/v1/detect)."""
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from app.api.routes.analyze import get_request_id, verify_api_key_and_rate_limit
 from app.core.concurrency import concurrency_manager
 from app.core.config import settings
-from app.core.errors import CFICException, ErrorResponse
+from app.core.errors import AudioPayloadTooLargeException, CFICException, ErrorResponse
+from app.core.firebase_auth import RequestPrincipal, persist_user_report
 from app.schemas.v1_endpoints import DeepfakeDetectionResponse
 from app.services.audio_decoder import AudioDecodeError, audio_decoder
 from app.services.audio_segmenter import extract_pcm_from_wav, segment_canonical_audio
@@ -26,7 +27,8 @@ router = APIRouter()
     ),
     responses={
         400: {"model": ErrorResponse, "description": "Missing, empty, or corrupted audio payload"},
-        401: {"model": ErrorResponse, "description": "Missing or invalid API key"},
+        401: {"model": ErrorResponse, "description": "Missing or invalid authentication credentials"},
+        403: {"model": ErrorResponse, "description": "Disabled user account or insufficient role"},
         413: {"model": ErrorResponse, "description": "Audio payload too large"},
         415: {"model": ErrorResponse, "description": "Unsupported audio format"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
@@ -36,12 +38,18 @@ router = APIRouter()
 )
 async def detect_deepfake(
     request: Request,
+    http_response: Response,
     file: UploadFile = File(..., description="Audio file payload (WAV/MP3/FLAC/OGG)"),
-    _: None = Depends(verify_api_key_and_rate_limit),
+    principal: RequestPrincipal = Depends(verify_api_key_and_rate_limit),
 ) -> DeepfakeDetectionResponse:
     """Validate audio and run PellaV2 deepfake detection only."""
     req_id = get_request_id(request)
-    content = await file.read()
+    content = await file.read(settings.max_audio_bytes + 1)
+    if len(content) > settings.max_audio_bytes:
+        raise AudioPayloadTooLargeException(
+            max_bytes=settings.max_audio_bytes,
+            actual_bytes=len(content),
+        )
     filename = file.filename or "audio.wav"
     content_type = file.content_type or "audio/wav"
 
@@ -78,6 +86,18 @@ async def detect_deepfake(
                 "audio_format": "pcm_s16le",
             },
         )
+
+    if principal.is_firebase:
+        verdict = canonical_report.get("final_verdict") or {}
+        report_id = await persist_user_report(
+            request,
+            principal,
+            session_id=req_id,
+            analysis_result={"task": "deepfake_detection", **canonical_report},
+            risk_level=str(verdict.get("risk_level", "")),
+        )
+        if report_id:
+            http_response.headers["X-Report-ID"] = report_id
 
     return DeepfakeDetectionResponse(
         success=True,

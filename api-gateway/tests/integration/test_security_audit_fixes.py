@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -24,8 +25,22 @@ class TestAUD01ConfigSecurity:
             Settings(environment="production", api_key="replace-me-for-local-testing")
 
     def test_production_accepts_valid_api_key(self):
-        s = Settings(environment="production", api_key="prod-strong-random-key-12345")
+        test_key = Fernet.generate_key().decode("utf-8")
+        s = Settings(
+            environment="production",
+            api_key="prod-strong-random-key-12345",
+            audio_encryption_key=test_key,
+        )
         assert s.api_key == "prod-strong-random-key-12345"
+        assert s.audio_encryption_key == test_key
+
+    def test_production_rejects_missing_audio_encryption_key(self):
+        with pytest.raises(ValidationError):
+            Settings(
+                environment="production",
+                api_key="prod-strong-random-key-12345",
+                audio_encryption_key="",
+            )
 
     def test_development_allows_empty_default(self):
         s = Settings(environment="development", api_key="")

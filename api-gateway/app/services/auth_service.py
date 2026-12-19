@@ -4,7 +4,7 @@ from fastapi import Request
 from app.core.config import settings
 from app.core.errors import RateLimitExceededException, UnauthorizedException
 from app.core.rate_limiter import InMemoryRateLimiter
-from app.core.security import extract_api_key, validate_api_key
+from app.core.security import extract_api_key, get_api_key_fingerprint, validate_api_key
 
 rate_limiter = InMemoryRateLimiter(
     max_requests=settings.rate_limit_requests,
@@ -44,7 +44,8 @@ class AuthService:
         """Combined authentication and rate-limiting check."""
         api_key = self.authenticate_request(request)
         client_ip = request.client.host if request.client else "unknown_ip"
-        client_identifier = f"{api_key}:{client_ip}"
+        key_fingerprint = get_api_key_fingerprint(api_key)
+        client_identifier = f"{key_fingerprint}:{client_ip}"
         self.enforce_rate_limit(client_identifier)
         return api_key
 
