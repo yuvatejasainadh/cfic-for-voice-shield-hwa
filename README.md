@@ -8,7 +8,7 @@
 | Project Information | Details |
 |---|---|
 | Team ID | HWA26-DGAW |
-| Team Name | HWA26-DGAW |
+| Team Name | Prompt Pirates |
 | Project | CloudForge Intelligence Core × VoiceShield |
 | Category | AI / Machine Learning / Cybersecurity |
 | Architecture | Python, FastAPI, Microservices |
@@ -1161,5 +1161,5 @@ For accurate reproduction, use the exact repository commit, model checkpoint, da
 
 **CloudForge Intelligence Core × VoiceShield**  
 **Team ID: HWA26-DGAW**  
-**Team Name: HWA26-DGAW**  
+**Team Name: Prompt Pirates**  
 **HackWithAditya 2026**
