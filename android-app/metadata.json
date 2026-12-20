@@ -1,0 +1,7 @@
+{
+  "name": "VoiceShield",
+  "description": "AI-powered voice impersonation and synthetic voice scam protection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+

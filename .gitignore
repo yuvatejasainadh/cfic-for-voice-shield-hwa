@@ -19,6 +19,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+!.env.sample
 *.pem
 *.key
 *.cert
@@ -69,3 +70,15 @@ ehthumbs.db
 .idea/
 *.swp
 *.swo
+
+# Android
+android-app/.gradle/
+android-app/**/build/
+android-app/local.properties
+
+# Web
+web-app/node_modules/
+web-app/dist/
+web-app/build/
+web-app/.next/
+web-app/coverage/

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "92574348784",
+    "project_id": "voice-shield-52a23",
+    "storage_bucket": "voice-shield-52a23.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:92574348784:android:0df27ed2b9971706935935",
+        "android_client_info": {
+          "package_name": "com.aistudio.voiceshield.axkp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCNmFr1eEDE2cyOV5omWVlSVVmlk0_r8qk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
