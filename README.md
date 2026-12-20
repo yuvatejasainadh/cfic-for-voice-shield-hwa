@@ -1163,3 +1163,41 @@ For accurate reproduction, use the exact repository commit, model checkpoint, da
 **Team ID: HWA26-DGAW**  
 **Team Name: Prompt Pirates**  
 **HackWithAditya 2026**
+
+## Android Application
+
+- **Overview:** VoiceShield Android client for real-time call audio streaming, deepfake/risk monitoring, local call history persistence, and family alert notifications.
+- **Technology stack:** Kotlin, Jetpack Compose, Gradle Kotlin DSL (`build.gradle.kts`), Room, OkHttp/WebSocket, Firebase Cloud Messaging.
+- **Directory location:** `android-app/`
+- **Prerequisites:** Android Studio (or Android SDK + JDK 17+) and Gradle.
+- **Build instructions:**
+  ```powershell
+  cd android-app
+  .\gradlew.bat assembleDebug
+  ```
+- **Installation instructions:** Install the generated debug APK onto an Android device or emulator via Android Studio or `adb install`.
+- **Configuration requirements:** Copy `android-app/.env.example` to `android-app/.env` (or configure `CFIC_WEBSOCKET_URL`, `CFIC_API_KEY`, and `BASE_URL` as required by the build) and provide `google-services.json` for Firebase Cloud Messaging.
+
+## Web Application
+
+- **Overview:** VoiceShield Web dashboard and interactive demo for inspecting call risk reports, testing audio analysis endpoints, and viewing project documentation.
+- **Technology stack:** React 19, TypeScript, Vite 6, Tailwind CSS v4, React Router v7, i18next.
+- **Directory location:** `web-app/`
+- **Prerequisites:** Node.js (v20+ recommended) and npm (or Bun).
+- **Installation instructions:**
+  ```bash
+  cd web-app
+  npm install
+  ```
+- **Development server command:** `npm run dev` (serves on port `3000`).
+- **Production build command:** `npm run build` (outputs to `web-app/dist/`).
+- **Environment configuration:** Copy `web-app/.env.example` to `web-app/.env` and set `VITE_API_BASE_URL` to your FastAPI backend URL.
+
+## Project Architecture
+
+The Android (`android-app/`) and Web (`web-app/`) applications act as clients to the FastAPI API Gateway (`api-gateway/`):
+1. **Android Application:** Streams 16 kHz mono PCM audio over WebSocket (`/ws/analyze`) and queries REST endpoints (`/v1`, `/api/v1`) for call reports, device compatibility, and family notifications.
+2. **Web Application:** Communicates with the FastAPI gateway over HTTPS (`VITE_API_BASE_URL`) for health checks, API key validation, and audio analysis.
+3. **API Gateway & Orchestration:** Routes incoming audio to the Inference Orchestrator (`cloud-inference/orchestrator/`), which coordinates VoiceShield detection services (Language ID, ASR, PellaV2 acoustic deepfake scoring) and conversational fraud analysis (RIAS).
+
+For integration details, see [docs/APP_INTEGRATION.md](docs/APP_INTEGRATION.md).
