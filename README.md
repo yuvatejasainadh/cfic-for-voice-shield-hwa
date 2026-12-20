@@ -1,4 +1,3 @@
-
 # CloudForge Intelligence Core (CFIC) × VoiceShield
 
 ### AI-Powered Voice Deepfake Detection and Conversational Fraud Analysis
@@ -18,7 +17,7 @@
 
 ---
 
-## 1. Overview
+## 1. Project Overview
 
 **CloudForge Intelligence Core (CFIC) × VoiceShield** is an AI-powered voice security platform designed to identify potential synthetic speech, voice impersonation, and conversational fraud.
 
@@ -26,14 +25,26 @@ Voice-based scams increasingly exploit trust, urgency, authority impersonation, 
 
 VoiceShield approaches this problem through two complementary analysis streams:
 
-1. **Acoustic analysis:** Examines audio characteristics to identify signals associated with synthetic or manipulated speech.
-2. **Conversational analysis:** Examines speech transcripts for suspicious requests, social-engineering patterns, and financial or credential-related manipulation.
+1. **Acoustic Analysis:** Examines audio characteristics to identify signals associated with synthetic or manipulated speech.
+2. **Conversational Analysis:** Examines speech transcripts for suspicious requests, social-engineering patterns, and financial or credential-related manipulation.
 
 The platform combines these analysis streams through a backend inference pipeline and exposes results through HTTP APIs and WebSocket-based audio streaming.
 
-The backend also includes authentication, user-scoped reports, family contact management, device registration, audit logging, and a notification-dispatching framework.
+The repository includes:
 
-> **Project status:** VoiceShield is a substantial backend prototype with implemented streaming, inference, authentication, reporting, and notification components. Model accuracy, complete multilingual operation, client-side functionality, production deployment, and several Phase 2 acceptance criteria still require further verification.
+- FastAPI backend and inference orchestration.
+- PellaV2 acoustic deepfake detection service.
+- Language identification and speech recognition service implementations.
+- RIAS conversational fraud analysis.
+- PostgreSQL persistence and Alembic migrations.
+- Authentication, authorization, and audit functionality.
+- Family contact and device management.
+- User-scoped analysis reports.
+- Notification dispatching and Firebase integration.
+- Android application under `android-app/`.
+- React/TypeScript Web application under `web-app/`.
+
+> **Project status:** VoiceShield is a substantial backend prototype with integrated Android and Web application source code. Model accuracy, complete multilingual operation, client-side acceptance, production deployment, and several Phase 2 acceptance criteria still require further verification.
 
 ---
 
@@ -65,45 +76,36 @@ VoiceShield aims to provide an additional layer of protection by analyzing both 
 - Support family contacts and registered devices.
 - Provide a notification-dispatching mechanism.
 - Apply authentication, authorization, validation, and audit controls.
+- Provide Android and Web interfaces for interacting with the platform.
 
 ---
 
 ## 3. System Architecture
 
-VoiceShield follows a modular microservice architecture.
+VoiceShield follows a modular microservice architecture with separate client applications, an API gateway, and inference services.
 
 ### High-level architecture
 
 ```mermaid
 flowchart TD
-    A["VoiceShield Client<br/>(Client implementation not present in audited checkout)"]
-    B["Cloudflare Tunnel"]
-    C["FastAPI API Gateway<br/>Port 8000"]
-    D["Inference Orchestrator<br/>Port 8200"]
+    A["Android Application"] --> B["API Gateway"]
+    C["Web Application"] --> B
 
-    E["PellaV2<br/>Port 8321"]
-    F["Language Identification<br/>Port 8301"]
-    G["ASR Services<br/>English / Hindi / Telugu"]
-    H["RIAS<br/>Conversational Risk Analysis"]
+    B["FastAPI API Gateway<br/>Port 8000"]
+    B --> D["Inference Orchestrator<br/>Port 8200"]
 
-    I[("PostgreSQL")]
-    J["Notification Dispatcher"]
-    K["Firebase Cloud Messaging"]
-    L["User-Scoped Reports"]
+    D --> E["PellaV2<br/>Port 8321"]
+    D --> F["Language Identification<br/>Port 8301"]
+    D --> G["ASR Services<br/>English / Hindi / Telugu"]
+    D --> H["RIAS<br/>Conversational Risk Analysis"]
 
-    A --> B
-    B --> C
-    C --> D
+    B --> I[("PostgreSQL")]
+    I --> J["User-Scoped Reports"]
 
-    D --> E
-    D --> F
-    D --> G
-    D --> H
+    B --> K["Notification Dispatcher"]
+    K --> L["Firebase Cloud Messaging"]
 
-    C --> I
-    I --> L
-    C --> J
-    J --> K
+    B --> M["Cloudflare Tunnel"]
 ```
 
 The diagram represents the intended code-level architecture. The current Docker Compose configuration does not deploy every model service shown. In particular, ASR and RIAS source code exists, but their containers are not defined in the audited Compose configuration.
@@ -112,6 +114,8 @@ The diagram represents the intended code-level architecture. The current Docker 
 
 | Component | Responsibility |
 |---|---|
+| Android Application | Mobile client interface and backend communication |
+| Web Application | Browser-based dashboard and analysis interface |
 | API Gateway | HTTP APIs, WebSocket sessions, authentication, validation, and request handling |
 | Inference Orchestrator | Coordinates acoustic and conversational inference |
 | PellaV2 | Acoustic deepfake scoring |
@@ -128,18 +132,20 @@ The diagram represents the intended code-level architecture. The current Docker 
 | Layer | Technologies |
 |---|---|
 | Backend | Python, FastAPI |
-| API communication | HTTP, WebSocket |
-| Deepfake analysis | PyTorch-based PellaV2 service |
-| Language identification | Open-Vakgyata LID |
-| Speech recognition | Whisper and IndicConformer service code |
-| Conversational analysis | LLM-based RIAS |
-| LLM integration | Groq-compatible API integration |
+| API Communication | HTTP, WebSocket |
+| Deepfake Analysis | PyTorch-based PellaV2 service |
+| Language Identification | Open-Vakgyata LID |
+| Speech Recognition | Whisper and IndicConformer service code |
+| Conversational Analysis | LLM-based RIAS |
+| LLM Integration | Groq-compatible API integration |
 | Database | PostgreSQL |
-| Database migrations | Alembic |
+| Database Migrations | Alembic |
 | Authentication | Firebase token verification, API-key authentication |
 | Notifications | Firebase Cloud Messaging integration |
+| Android | Kotlin, Jetpack Compose, Gradle Kotlin DSL |
+| Web | React, TypeScript, Vite, Tailwind CSS |
 | Deployment | Docker, Docker Compose |
-| External ingress | Cloudflare Tunnel |
+| External Ingress | Cloudflare Tunnel |
 | Testing | Pytest, integration tests, contract tests, benchmark scripts |
 
 ---
@@ -172,11 +178,11 @@ The documented canonical audio format is:
 
 | Parameter | Value |
 |---|---|
-| Sample rate | 16,000 Hz |
+| Sample Rate | 16,000 Hz |
 | Channels | Mono |
 | Encoding | Signed 16-bit PCM |
-| Default analysis window | 5 seconds |
-| Bytes per 5-second window | 160,000 bytes |
+| Default Analysis Window | 5 seconds |
+| Bytes per 5-second Window | 160,000 bytes |
 
 The current default five-second window must not be confused with a two-second processing-window acceptance target. The latter has not been demonstrated by the audited implementation.
 
@@ -202,7 +208,7 @@ sequenceDiagram
     Gateway-->>Client: Final analysis event
 ```
 
-The repository contains backend streaming implementation. A complete Android or mobile client implementation was not found in the audited repository inventory.
+The repository contains backend streaming implementation and Android application source. Complete end-to-end microphone capture and real-device streaming acceptance still require validation.
 
 ---
 
@@ -249,7 +255,7 @@ A checkpoint identifier or checksum alone does not establish model accuracy.
 
 The following results are retained as historical benchmark evidence, not as verified current production performance.
 
-| Evaluation artifact | Samples | Recorded results |
+| Evaluation Artifact | Samples | Recorded Results |
 |---|---:|---|
 | INT8 evaluation report | 120 | Accuracy: 47.50%, ROC-AUC: 0.5099 |
 | Original FP32 evaluation report | 120 | Accuracy: 71.67%, ROC-AUC: 0.8483 |
@@ -259,7 +265,7 @@ The following results are retained as historical benchmark evidence, not as veri
 
 The separate EER evidence records:
 
-| Model artifact | Reported EER |
+| Model Artifact | Reported EER |
 |---|---:|
 | FP32 | 23.33% |
 | INT8 | 51.67% |
@@ -284,7 +290,7 @@ Its purpose is to identify the language of incoming audio and support downstream
 
 ### Supported ASR service code
 
-| Language | Service implementation |
+| Language | Service Implementation |
 |---|---|
 | English | Whisper-based ASR service |
 | Telugu | IndicConformer-based ASR service |
@@ -298,13 +304,13 @@ However, the current Compose configuration deploys only a subset of these servic
 
 The available offline benchmark artifacts record:
 
-| Metric | 100-item evaluation |
+| Metric | 100-item Evaluation |
 |---|---:|
 | Corpus WER | 25.27% |
 | CER | 5.59% |
-| Mean latency | 0.893 seconds |
-| P95 latency | 1.435 seconds |
-| Real-time factor | 0.103 |
+| Mean Latency | 0.893 seconds |
+| P95 Latency | 1.435 seconds |
+| Real-Time Factor | 0.103 |
 | Peak RAM | 1,640 MB |
 
 A separate 20-item whole-audio evaluation records:
@@ -340,7 +346,7 @@ The RIAS prompt and implementation cover patterns such as:
 
 RIAS uses three primary risk labels:
 
-| Risk level | Meaning |
+| Risk Level | Meaning |
 |---|---|
 | LOW | No strong fraud indicators identified |
 | MEDIUM | Suspicious conversational indicators require attention |
@@ -352,16 +358,16 @@ The implementation treats transcript content as untrusted input and includes han
 
 The available candidate-comparison report records an 81-text held-out evaluation.
 
-| Metric | Recorded result |
+| Metric | Recorded Result |
 |---|---:|
-| Evaluation samples | 81 |
-| Languages represented | 10 |
+| Evaluation Samples | 81 |
+| Languages Represented | 10 |
 | Accuracy | 95.06% |
 | Macro F1 | 0.8873 |
-| HIGH recall | 1.0000 |
-| HIGH precision | 0.9524 |
-| Mean latency | 3,249.52 ms |
-| P95 latency | 4,601.04 ms |
+| HIGH Recall | 1.0000 |
+| HIGH Precision | 0.9524 |
+| Mean Latency | 3,249.52 ms |
+| P95 Latency | 4,601.04 ms |
 
 This is text-only evaluation evidence. It is not equivalent to an evaluation of 40 complete scripted audio calls.
 
@@ -477,7 +483,7 @@ The FastAPI gateway exposes HTTP and WebSocket interfaces.
 | Interface | Route / Port | Purpose |
 |---|---|---|
 | Health | `GET /health` | Gateway health |
-| API documentation | `GET /docs` | FastAPI documentation |
+| API Documentation | `GET /docs` | FastAPI documentation |
 | Unified WebSocket | `/ws/analyze` | Audio streaming analysis |
 | Legacy WebSocket | `/ws/v1/analyze` | Compatibility streaming endpoint |
 | Versioned APIs | `/v1/*` | Versioned application APIs |
@@ -607,7 +613,246 @@ flowchart LR
 
 ---
 
-## 13. Environment Configuration
+## 13. Android Application
+
+The Android application is maintained under `android-app/`.
+
+### Overview
+
+The Android client is intended to provide mobile access to VoiceShield functionality, including audio analysis, backend communication, and user-facing security workflows.
+
+### Technology stack
+
+| Technology | Purpose |
+|---|---|
+| Kotlin | Application development |
+| Jetpack Compose | UI development |
+| Gradle Kotlin DSL | Build configuration |
+| Room | Local persistence |
+| OkHttp / WebSocket | Backend communication |
+| Firebase Cloud Messaging | Push-notification integration |
+
+### Directory
+
+```text
+android-app/
+```
+
+### Prerequisites
+
+- Android Studio.
+- Android SDK.
+- JDK 17 or compatible configured JDK.
+- Gradle build environment.
+
+### Build instructions
+
+From the repository root:
+
+```powershell
+cd android-app
+.\gradlew.bat assembleDebug
+```
+
+If the Gradle wrapper is unavailable, install/configure Gradle or restore the required wrapper files before building.
+
+### Installation
+
+When a debug APK is successfully generated, install it on an Android device or emulator using Android Studio or:
+
+```bash
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+The APK path depends on the Android module configuration.
+
+### Configuration
+
+Review `android-app/.env.example` and the application configuration before running the client.
+
+Representative configuration variables include:
+
+```env
+CFIC_WEBSOCKET_URL=YOUR_WEBSOCKET_URL
+CFIC_API_KEY=YOUR_API_KEY
+BASE_URL=YOUR_API_BASE_URL
+```
+
+Firebase-dependent functionality may also require a valid `google-services.json`.
+
+Do not commit private Firebase credentials, production API keys, or local environment files.
+
+**Validation note:** Android build and device-level acceptance must be verified in an environment with the required Android SDK and Gradle tooling.
+
+---
+
+## 14. Web Application
+
+The Web application is maintained under `web-app/`.
+
+### Overview
+
+The Web application provides a browser-based interface for interacting with the VoiceShield backend and its analysis functionality.
+
+### Technology stack
+
+| Technology | Purpose |
+|---|---|
+| React 19 | UI framework |
+| TypeScript | Type-safe application development |
+| Vite 6 | Development server and build tooling |
+| Tailwind CSS v4 | Styling |
+| React Router v7 | Client-side routing |
+| i18next | Internationalization |
+
+### Directory
+
+```text
+web-app/
+```
+
+### Prerequisites
+
+- Node.js 20 or later recommended.
+- npm or Bun.
+
+### Installation
+
+```bash
+cd web-app
+npm install
+```
+
+### Development server
+
+```bash
+npm run dev
+```
+
+The configured development server uses port `3000`.
+
+### Type checking
+
+```bash
+npm run lint
+```
+
+The current script runs TypeScript checking using:
+
+```bash
+tsc --noEmit
+```
+
+### Production build
+
+```bash
+npm run build
+```
+
+The generated production assets are written to:
+
+```text
+web-app/dist/
+```
+
+### Environment configuration
+
+Copy the example environment file:
+
+```bash
+cp .env.example .env
+```
+
+Configure the backend URL:
+
+```env
+VITE_API_BASE_URL=https://YOUR_API_GATEWAY_URL
+```
+
+The Web application uses the configured API base URL to communicate with the FastAPI gateway.
+
+Review API-key handling and all client-exposed environment variables before deployment. Vite variables prefixed with `VITE_` are exposed to browser code and must never contain private secrets.
+
+### Validation note
+
+Previous integration validation recorded:
+
+- Dependency installation completed.
+- TypeScript checking passed with zero errors.
+- Production build was blocked by Windows Application Control when loading the native Rollup module.
+
+A successful production build must be independently confirmed before deployment.
+
+---
+
+## 15. Combined Client and Backend Architecture
+
+The Android and Web applications act as clients to the FastAPI API Gateway.
+
+```mermaid
+flowchart TD
+    A["Android Application<br/>Kotlin / Jetpack Compose"]
+    B["Web Application<br/>React / TypeScript"]
+
+    C["FastAPI API Gateway<br/>HTTP / WebSocket"]
+    D["Inference Orchestrator"]
+
+    E["PellaV2"]
+    F["LID"]
+    G["ASR"]
+    H["RIAS"]
+
+    I[("PostgreSQL")]
+    J["Notification Dispatcher"]
+    K["Firebase Cloud Messaging"]
+
+    A --> C
+    B --> C
+
+    C --> D
+    D --> E
+    D --> F
+    D --> G
+    D --> H
+
+    C --> I
+    C --> J
+    J --> K
+```
+
+### Client responsibilities
+
+**Android Application**
+
+- Mobile application interface.
+- Backend communication.
+- WebSocket integration for streaming workflows.
+- Device-related functionality.
+- User-facing analysis and report workflows.
+
+**Web Application**
+
+- Browser-based interface.
+- Backend HTTP communication.
+- Analysis and report interaction.
+- Dashboard and application navigation.
+
+**Backend**
+
+- Authentication and authorization.
+- Audio processing and inference orchestration.
+- Deepfake and conversational analysis.
+- Report persistence.
+- Family and device management.
+- Notification dispatch.
+
+The presence of source code and integration configuration does not independently establish successful operation of every end-to-end workflow.
+
+For additional integration information, see [`docs/APP_INTEGRATION.md`](docs/APP_INTEGRATION.md).
+
+---
+
+## 16. Environment Configuration
 
 Create a local environment file using the supplied example:
 
@@ -652,28 +897,29 @@ CLOUDFLARE_TUNNEL_TOKEN=YOUR_TUNNEL_TOKEN
 - Variable availability and names must be checked against the current `.env.example` and service configuration.
 - Do not commit `.env` files, Firebase service-account credentials, API keys, or encryption keys.
 - Replace insecure default database credentials before deployment.
+- Do not expose private API keys through browser-side configuration.
 
 ---
 
-## 14. Local Setup
+## 17. Local Setup
 
 ### Prerequisites
 
-- Git
-- Python compatible with the project configuration
-- Docker
-- Docker Compose
-- PostgreSQL-compatible configuration
-- Required model artifacts
-- External API credentials where applicable
-- Firebase credentials when using Firebase-dependent features
-- Cloudflare Tunnel token when using the configured external ingress
+- Git.
+- Python compatible with the project configuration.
+- Docker.
+- Docker Compose.
+- PostgreSQL-compatible configuration.
+- Required model artifacts.
+- External API credentials where applicable.
+- Firebase credentials when using Firebase-dependent features.
+- Cloudflare Tunnel token when using the configured external ingress.
 
 ### Clone the repository
 
 ```bash
-git clone <REPOSITORY_URL>
-cd <REPOSITORY_DIRECTORY>
+git clone https://github.com/yuvatejasainadh/cfic-for-voice-shield-hwa.git
+cd cfic-for-voice-shield-hwa
 ```
 
 ### Configure environment variables
@@ -718,13 +964,13 @@ The above commands describe the repository-documented setup path. A successful c
 
 ---
 
-## 15. Testing and Evaluation
+## 18. Testing and Evaluation
 
 The repository contains multiple categories of tests and evaluation artifacts.
 
 ### Test coverage areas
 
-| Area | Available artifacts |
+| Area | Available Artifacts |
 |---|---|
 | API Gateway | Unit, integration, and contract tests |
 | WebSocket | Streaming and contract tests |
@@ -738,15 +984,17 @@ The repository contains multiple categories of tests and evaluation artifacts.
 
 ### Running tests
 
-The repository includes platform-specific test scripts:
+The repository includes platform-specific test scripts.
 
-```bash
-# Windows
+Windows:
+
+```powershell
 scripts\run_tests.bat
 ```
 
+Linux / macOS:
+
 ```bash
-# Linux / macOS
 bash scripts/run_tests.sh
 ```
 
@@ -784,17 +1032,19 @@ Recent development activity also records successful PostgreSQL integration-test 
 
 ---
 
-## 16. Phase 2 Requirement Traceability
+## 19. Phase 2 Requirement Traceability
 
-The following table summarizes the current implementation and evidence status. The official Phase 2 requirements PDF was not present in the audited checkout, so this is a best-effort mapping of the R1–R5 and NFR labels rather than a quotation of the official acceptance wording.
+The following table summarizes the current implementation and evidence status.
 
-| Requirement | Scope | Implementation evidence | Current evidence status |
+The official Phase 2 requirements PDF was not present in the audited checkout, so this is a best-effort mapping of the R1–R5 and NFR labels rather than a quotation of the official acceptance wording.
+
+| Requirement | Scope | Implementation Evidence | Current Evidence Status |
 |---|---|---|---|
 | R1 | Deepfake Detection | PellaV2 service, model configuration, gateway integration, audio segmentation | PARTIAL |
 | R2 | Conversational Fraud Detection | LID, ASR, RIAS, risk indicators, structured analysis | PARTIAL |
 | R3 | Alerts and Reports | Family contacts, devices, reports, FCM integration, dispatcher and recovery logic | PARTIAL |
 | R4 | Security and Reliability | Authentication, authorization, API keys, validation, rate limiting, audit models | PARTIAL |
-| R5 | Multilingual Accessible UX | Backend language-specific service code exists; frontend evidence unavailable | NOT VERIFIED |
+| R5 | Multilingual Accessible UX | Backend language-specific service code and integrated client source; acceptance evidence incomplete | NOT VERIFIED |
 | NFR | Testing and Performance | Test suites, evaluation artifacts, scripts, Docker configuration | PARTIAL |
 
 ### R1 – Deepfake Detection
@@ -875,9 +1125,9 @@ Still requiring evidence:
 
 ### R5 – Multilingual Accessible UX
 
-Backend language-specific service code is present.
+Android and Web application source code is included in the repository.
 
-However, the audited repository inventory did not contain Android/mobile frontend source or sufficient screenshot evidence to verify:
+However, complete acceptance evidence is still needed to verify:
 
 - Client-side microphone capture.
 - Onboarding.
@@ -885,12 +1135,13 @@ However, the audited repository inventory did not contain Android/mobile fronten
 - Accessibility.
 - Responsive layouts.
 - User-facing multilingual localization.
+- End-to-end multilingual audio analysis.
 
 R5 must therefore remain **NOT VERIFIED** until the client implementation and acceptance evidence are available.
 
 ---
 
-## 17. Performance and Non-Functional Requirements
+## 20. Performance and Non-Functional Requirements
 
 The project contains historical model, ASR, RIAS, and end-to-end evaluation artifacts.
 
@@ -898,7 +1149,7 @@ These measurements belong to their individual evaluation protocols and must not 
 
 ### Known evidence
 
-| Component | Historical evidence |
+| Component | Historical Evidence |
 |---|---|
 | PellaV2 FP32 | EER artifact records 23.33% |
 | PellaV2 INT8 | EER artifact records 51.67% |
@@ -925,7 +1176,7 @@ Historical end-to-end results contain legacy model identifiers and should not be
 
 ---
 
-## 18. Privacy and Data Handling
+## 21. Privacy and Data Handling
 
 VoiceShield handles potentially sensitive audio, transcripts, authentication data, and user reports.
 
@@ -950,7 +1201,7 @@ A `not_stored` metadata field alone is not sufficient evidence that audio is nev
 
 ---
 
-## 19. Repository Structure
+## 22. Repository Structure
 
 The following is a conceptual overview of the main repository areas. Individual paths and filenames may evolve.
 
@@ -987,6 +1238,17 @@ CFIC-VoiceShield/
 │   └── shared/
 │       └── contracts/
 │
+├── android-app/
+│   ├── app/
+│   ├── gradle/
+│   └── build.gradle.kts
+│
+├── web-app/
+│   ├── public/
+│   ├── src/
+│   ├── package.json
+│   └── vite.config.ts
+│
 ├── notification_providers/
 │
 ├── benchmark/
@@ -998,7 +1260,8 @@ CFIC-VoiceShield/
 ├── docs/
 │   ├── architecture/
 │   ├── security/
-│   └── validation/
+│   ├── validation/
+│   └── APP_INTEGRATION.md
 │
 ├── docker-compose.yml
 ├── .env.example
@@ -1010,7 +1273,7 @@ Model weights and external datasets may need to be downloaded or configured sepa
 
 ---
 
-## 20. Current Implementation Status
+## 23. Current Implementation Status
 
 | Capability | Status |
 |---|---|
@@ -1036,13 +1299,16 @@ Model weights and external datasets may need to be downloaded or configured sepa
 | Notification recovery logic | Implemented in source |
 | Real-device notification delivery | Not verified |
 | Production model accuracy | Not verified |
-| Android/mobile frontend | Not found in audited checkout |
+| Android application source | Integrated |
+| Web application source | Integrated |
+| Android device-level acceptance | Not verified |
+| Web end-to-end acceptance | Not verified |
 | Full multilingual UX | Not verified |
 | Complete Phase 2 acceptance | Not verified |
 
 ---
 
-## 21. Future Development Roadmap
+## 24. Future Development Roadmap
 
 ### Model and inference improvements
 
@@ -1089,15 +1355,16 @@ Model weights and external datasets may need to be downloaded or configured sepa
 
 ### Client experience
 
-- Integrate and validate the client application.
-- Verify microphone capture and streaming.
-- Implement multilingual user-facing flows.
+- Validate Android microphone capture and streaming.
+- Complete Web dashboard and API integration testing.
+- Verify multilingual user-facing flows.
 - Validate accessibility and responsive behavior.
 - Test onboarding and report presentation.
+- Verify real-device notifications and report synchronization.
 
 ---
 
-## 22. Conclusion
+## 25. Conclusion
 
 CloudForge Intelligence Core × VoiceShield brings together acoustic deepfake analysis, language identification, speech recognition, conversational fraud classification, and backend security infrastructure.
 
@@ -1113,8 +1380,9 @@ The project demonstrates substantial implementation across:
 - Family contacts and device management.
 - User-scoped reports.
 - Notification dispatch and recovery.
+- Android and Web application integration.
 
-The current evidence supports describing VoiceShield as a **substantial backend prototype with partial Phase 2 implementation**.
+The current evidence supports describing VoiceShield as a **substantial backend prototype with integrated client application source code and partial Phase 2 implementation**.
 
 Further work is required to establish reproducible model performance, complete multilingual end-to-end operation, full deployment readiness, real-device notification delivery, and client-side acceptance.
 
@@ -1122,18 +1390,18 @@ The project prioritizes evidence-based validation rather than claiming unverifie
 
 ---
 
-## 23. Team Information
+## 26. Team Information
 
 | Field | Value |
 |---|---|
 | Team ID | HWA26-DGAW |
-| Team Name | HWA26-DGAW |
+| Team Name | Prompt Pirates |
 | Event | HackWithAditya 2026 |
 | Project | CloudForge Intelligence Core × VoiceShield |
 
 ---
 
-## 24. Documentation and Evidence
+## 27. Documentation and Evidence
 
 Important project evidence and implementation references include:
 
@@ -1145,6 +1413,7 @@ Important project evidence and implementation references include:
 - `docs/WEBSOCKET_STREAMING.md`
 - `docs/architecture/`
 - `docs/security/security-and-auth.md`
+- `docs/APP_INTEGRATION.md`
 - `api-gateway/app/`
 - `api-gateway/alembic/`
 - `api-gateway/tests/`
@@ -1159,45 +1428,8 @@ For accurate reproduction, use the exact repository commit, model checkpoint, da
 
 ---
 
-**CloudForge Intelligence Core × VoiceShield**  
-**Team ID: HWA26-DGAW**  
-**Team Name: Prompt Pirates**  
+**CloudForge Intelligence Core × VoiceShield**
+
+**Team ID:** HWA26-DGAW  
+**Team Name:** Prompt Pirates  
 **HackWithAditya 2026**
-
-## Android Application
-
-- **Overview:** VoiceShield Android client for real-time call audio streaming, deepfake/risk monitoring, local call history persistence, and family alert notifications.
-- **Technology stack:** Kotlin, Jetpack Compose, Gradle Kotlin DSL (`build.gradle.kts`), Room, OkHttp/WebSocket, Firebase Cloud Messaging.
-- **Directory location:** `android-app/`
-- **Prerequisites:** Android Studio (or Android SDK + JDK 17+) and Gradle.
-- **Build instructions:**
-  ```powershell
-  cd android-app
-  .\gradlew.bat assembleDebug
-  ```
-- **Installation instructions:** Install the generated debug APK onto an Android device or emulator via Android Studio or `adb install`.
-- **Configuration requirements:** Copy `android-app/.env.example` to `android-app/.env` (or configure `CFIC_WEBSOCKET_URL`, `CFIC_API_KEY`, and `BASE_URL` as required by the build) and provide `google-services.json` for Firebase Cloud Messaging.
-
-## Web Application
-
-- **Overview:** VoiceShield Web dashboard and interactive demo for inspecting call risk reports, testing audio analysis endpoints, and viewing project documentation.
-- **Technology stack:** React 19, TypeScript, Vite 6, Tailwind CSS v4, React Router v7, i18next.
-- **Directory location:** `web-app/`
-- **Prerequisites:** Node.js (v20+ recommended) and npm (or Bun).
-- **Installation instructions:**
-  ```bash
-  cd web-app
-  npm install
-  ```
-- **Development server command:** `npm run dev` (serves on port `3000`).
-- **Production build command:** `npm run build` (outputs to `web-app/dist/`).
-- **Environment configuration:** Copy `web-app/.env.example` to `web-app/.env` and set `VITE_API_BASE_URL` to your FastAPI backend URL.
-
-## Project Architecture
-
-The Android (`android-app/`) and Web (`web-app/`) applications act as clients to the FastAPI API Gateway (`api-gateway/`):
-1. **Android Application:** Streams 16 kHz mono PCM audio over WebSocket (`/ws/analyze`) and queries REST endpoints (`/v1`, `/api/v1`) for call reports, device compatibility, and family notifications.
-2. **Web Application:** Communicates with the FastAPI gateway over HTTPS (`VITE_API_BASE_URL`) for health checks, API key validation, and audio analysis.
-3. **API Gateway & Orchestration:** Routes incoming audio to the Inference Orchestrator (`cloud-inference/orchestrator/`), which coordinates VoiceShield detection services (Language ID, ASR, PellaV2 acoustic deepfake scoring) and conversational fraud analysis (RIAS).
-
-For integration details, see [docs/APP_INTEGRATION.md](docs/APP_INTEGRATION.md).
